@@ -17,16 +17,17 @@ Item {
     property bool isRound: false
 
     property string imagePath: (typeof model !== "undefined" && model && model.wImagePath) ? model.wImagePath : (parent && parent.wImagePath ? parent.wImagePath : "")
+    readonly property bool isVideo: /\.(mp4|mkv|mov|webm)$/i.test(root.imagePath)
 
     Rectangle {
         anchors.fill: parent
-        color: root.imagePath === "" ? ThemeBackend.surface0 : "transparent"
+        color: (root.imagePath === "" || (root.isVideo && !videoView.ready)) ? ThemeBackend.surface0 : "transparent"
         clip: true
 
         BoundedImage {
             id: srcImage
             anchors.fill: parent
-            source: root.imagePath !== "" ? (root.imagePath.startsWith("file://") ? root.imagePath : "file://" + root.imagePath) : ""
+            source: root.imagePath !== "" && !root.isVideo ? (root.imagePath.startsWith("file://") ? root.imagePath : "file://" + root.imagePath) : ""
             fillMode: Image.PreserveAspectFit
             asynchronous: true
             cache: true
@@ -37,9 +38,24 @@ Item {
             visible: status === Image.Ready
         }
 
+        // Loaded from its file: QtMultimedia only loads for video widgets.
+        Loader {
+            id: videoView
+            anchors.fill: parent
+            active: root.isVideo
+            visible: root.isVideo
+            source: "WidgetVideo.qml"
+            readonly property bool ready: item ? item.ready : false
+            onLoaded: {
+                item.path = Qt.binding(() => root.isVideo ? root.imagePath : "");
+                item.radius = Qt.binding(() => 0);
+                item.crop = false;
+            }
+        }
+
         Item {
             anchors.fill: parent
-            visible: root.imagePath === "" || srcImage.status !== Image.Ready
+            visible: root.isVideo ? !videoView.ready : (root.imagePath === "" || srcImage.status !== Image.Ready)
 
             Text {
                 anchors.centerIn: parent

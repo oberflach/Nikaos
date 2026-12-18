@@ -299,7 +299,49 @@ def annotate_items(data, per_dir_cache, screen_w, screen_h, fps):
     return missing
 
 
-def annotate(src_dir, cache_root, screen_w, screen_h, fps):
+SUBFOLDERS = ("photo", "video")
+
+
+def merge_subfolders(data, src_dir, cache_root, run_dir):
+    """Add the items of the photo/ and video/ subfolders to the index.
+
+    serpantinum-core indexes one folder, without its subfolders, but the picker
+    keeps downloads (and every animated wallpaper) in photo/ and video/. Each
+    subfolder is indexed on its own (posters and colours included), then merged
+    after the top folder's items. Indexing a folder rewrites
+    current_index.json; annotate() publishes the merged result afterwards.
+    """
+    items = data.setdefault("items", [])
+    seen = {item.get("fileName") for item in items}
+    for sub in SUBFOLDERS:
+        path = os.path.join(src_dir, sub)
+        if not os.path.isdir(path):
+            continue
+        try:
+            res = subprocess.run(
+                ["serpantinum-core", "wallpaper", "index", path, cache_root, run_dir or cache_root],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
+            extra = json.loads(res.stdout).get("items", [])
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        for item in extra:
+            if item.get("fileName") in seen:
+                continue
+            seen.add(item.get("fileName"))
+            items.append(item)
+
+
+def publish(cache_root, out):
+    try:
+        published = os.path.join(cache_root, "current_index.json")
+        with open(published + ".tmp", "w", encoding="utf-8") as f:
+            f.write(out)
+        os.replace(published + ".tmp", published)
+    except OSError:
+        pass
+
+
+def annotate(src_dir, cache_root, screen_w, screen_h, fps, run_dir=None):
     """Filter for serpantinum-core's wallpaper index (stdin -> stdout): adds
     transcodedPath to videos, republishes current_index.json, and starts the
     background worker for videos that have no copy yet. The old Python
@@ -310,22 +352,19 @@ def annotate(src_dir, cache_root, screen_w, screen_h, fps):
     except ValueError:
         sys.stdout.write(raw)
         return 0
+    merge_subfolders(data, src_dir, cache_root, run_dir)
     if screen_w <= 0 or screen_h <= 0:
         for item in data.get("items", []):
             item.pop("transcodedPath", None)
-        sys.stdout.write(json.dumps(data))
+        out = json.dumps(data)
+        publish(cache_root, out)
+        sys.stdout.write(out)
         return 0
     dir_hash = data.get("dirHash") or hashlib.sha256(os.path.abspath(src_dir).encode("utf-8")).hexdigest()[:16]
     per_dir_cache = os.path.join(cache_root, "dirs", dir_hash)
     missing = annotate_items(data, per_dir_cache, screen_w, screen_h, fps)
     out = json.dumps(data)
-    try:
-        published = os.path.join(cache_root, "current_index.json")
-        with open(published + ".tmp", "w", encoding="utf-8") as f:
-            f.write(out)
-        os.replace(published + ".tmp", published)
-    except OSError:
-        pass
+    publish(cache_root, out)
     if missing:
         subprocess.Popen(
             [sys.executable, os.path.abspath(__file__), "worker", src_dir, per_dir_cache,
@@ -342,7 +381,8 @@ def main():
     action = sys.argv[1]
 
     if action == "annotate":
-        return annotate(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), float(sys.argv[6]))
+        run_dir = sys.argv[7] if len(sys.argv) > 7 else None
+        return annotate(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), float(sys.argv[6]), run_dir)
 
     if action == "worker":
         src_dir, cache_dir = sys.argv[2], sys.argv[3]

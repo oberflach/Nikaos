@@ -2908,6 +2908,7 @@ Scope {
                         active: false
                         sourceComponent: ImagePicker {
                             rootObj: redactorMode
+                            allowVideos: true
                             property int targetWidgetIndex: -1
                             property string targetWidgetId: ""
 

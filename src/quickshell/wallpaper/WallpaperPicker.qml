@@ -245,7 +245,7 @@ Item {
             NumberAnimation { target: filterBarBackground; property: "anchors.topMargin"; to: window.s(-75); duration: 150; easing.type: Easing.InCubic }
             NumberAnimation { target: filterBarBackground; property: "opacity"; to: 0.0; duration: 160; easing.type: Easing.InQuad }
             NumberAnimation { target: view; property: "opacity"; to: 0.0; duration: 250; easing.type: Easing.InQuad }
-            NumberAnimation { target: view; property: "anchors.margins"; to: window.s(45); duration: 250; easing.type: Easing.InCubic }
+            NumberAnimation { target: view; property: "scale"; to: 0.94; duration: 250; easing.type: Easing.InCubic }
         }
         ScriptAction {
             script: {
@@ -1457,7 +1457,7 @@ Item {
         // Local: serpantinum-core indexes; transcode.py then points videos at
         // their screen-sized copies (and builds the missing ones).
         command: ["bash", "-c",
-            "serpantinum-core wallpaper index \"$1\" \"$2\" \"$3\" | python3 \"$4\" annotate \"$1\" \"$2\" \"$5\" \"$6\" \"$7\"",
+            "serpantinum-core wallpaper index \"$1\" \"$2\" \"$3\" | python3 \"$4\" annotate \"$1\" \"$2\" \"$5\" \"$6\" \"$7\" \"$3\"",
             "_",
             window.srcDir,
             Caching.getCacheDir("wallpaper"),
@@ -2060,9 +2060,11 @@ Item {
         id: view
         anchors.fill: parent
         opacity: window.isReady ? 1.0 : 0.0
-        anchors.margins: window.isReady ? 0 : window.s(40)
+        // Zoom instead of animated margins: resizing a horizontal ListView on
+        // every frame relayouts it and crashes Qt 6.12 (QQuickListView).
+        scale: window.isReady ? 1.0 : 0.94
         Behavior on opacity { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
-        Behavior on anchors.margins { NumberAnimation { duration: 650; easing.type: Easing.OutQuint } }
+        Behavior on scale { NumberAnimation { duration: 650; easing.type: Easing.OutQuint } }
 
         spacing: 0; orientation: ListView.Horizontal; clip: false
         interactive: !window.isScrollingBlocked && !window.isApplying
