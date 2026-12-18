@@ -8,21 +8,29 @@ FilePicker {
 
     preferredWidth: Scaler.s(1180)
     previewWidth: Scaler.s(440)
-    titleText: typeof I18n !== "undefined" ? I18n.t("guide.file_picker.title") : "Choose image"
-    // allowVideos: also list videos (desktop image widgets play them).
-    property bool allowVideos: false
-    nameFilters: allowVideos
-        ? ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.svg", "*.gif", "*.mp4", "*.mkv", "*.mov", "*.webm"]
-        : ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.svg", "*.gif"]
+    titleText: videoOnly
+        ? (I18n.t("guide.file_picker.video_title", "Choose video"))
+        : (I18n.t("guide.file_picker.title"))
+    fileIcon: videoOnly ? "󰕧" : "󰋩"
+    // allowVideo: also list videos (Nikaos: desktop image widgets play them).
+    property bool allowVideo: false
+    property bool videoOnly: false
+    property var imageFilters: ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.svg", "*.gif"]
+    readonly property var videoFilters: ["*.mp4", "*.mkv", "*.webm", "*.mov"]
+    nameFilters: videoOnly ? videoFilters : (allowVideo ? imageFilters.concat(videoFilters) : imageFilters)
     showPreview: true
-    
-    places: [
-        { name: typeof I18n !== "undefined" ? I18n.t("guide.file_picker.places.home") : "Home", icon: "󰋜", path: "file://" + (Quickshell.env("HOME") || "") },
-        { name: typeof I18n !== "undefined" ? I18n.t("guide.file_picker.places.downloads") : "Downloads", icon: "󰇚", path: "file://" + (Quickshell.env("HOME") || "") + "/Downloads" },
-        { name: typeof I18n !== "undefined" ? I18n.t("guide.file_picker.places.pictures") : "Pictures", icon: "󰋩", path: "file://" + (Quickshell.env("HOME") || "") + "/Pictures" }
-    ].concat(allowVideos ? [
-        { name: typeof I18n !== "undefined" ? I18n.t("guide.file_picker.places.videos", "Videos") : "Videos", icon: "󰕧", path: "file://" + (Quickshell.env("HOME") || "") + "/Videos" },
-        { name: typeof I18n !== "undefined" ? I18n.t("guide.file_picker.places.wallpaper_videos", "Animated wallpapers") : "Animated wallpapers", icon: "󰸉", path: "file://" + (Config.getSetting("wallpaperDir", "") || Config.getSetting("wallpaper_dir", "") || (Quickshell.env("HOME") || "") + "/Pictures/Wallpapers") + "/video" }
+
+    // Local: the animated wallpapers folder, for picking a video wallpaper.
+    readonly property string wallpaperVideoDir: (Config.getSetting("wallpaperDir", "") || Config.getSetting("wallpaper_dir", "") || (Quickshell.env("HOME") || "") + "/Pictures/Wallpapers") + "/video"
+
+    extraPlaces: videoOnly ? [
+        { name: I18n.t("guide.file_picker.places.videos", "Videos"), icon: "󰕧", path: "file://" + Caching.xdgVideosDir },
+        { name: I18n.t("guide.file_picker.places.wallpaper_videos", "Animated wallpapers"), icon: "󰸉", path: "file://" + imagePickerRoot.wallpaperVideoDir }
+    ] : [
+        { name: I18n.t("guide.file_picker.places.pictures", "Pictures"), icon: "󰋩", path: "file://" + Caching.xdgPicturesDir }
+    ].concat(allowVideo ? [
+        { name: I18n.t("guide.file_picker.places.videos", "Videos"), icon: "󰕧", path: "file://" + Caching.xdgVideosDir },
+        { name: I18n.t("guide.file_picker.places.wallpaper_videos", "Animated wallpapers"), icon: "󰸉", path: "file://" + imagePickerRoot.wallpaperVideoDir }
     ] : [])
 
     property bool showCircleMask: false
@@ -66,7 +74,7 @@ FilePicker {
 
                 Loader {
                     anchors.fill: parent
-                    active: imagePickerRoot.selectedIsVideo
+                    active: imagePickerRoot.opened && imagePickerRoot.selectedIsVideo
                     source: "ImagePickerVideo.qml"
                     onLoaded: item.picker = imagePickerRoot
                 }

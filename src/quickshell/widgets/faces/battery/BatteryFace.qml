@@ -4,11 +4,15 @@ import Quickshell
 import Quickshell.Services.UPower
 import "../../../reusables"
 import "../../../"
+import "../../../bar/faces/christmas"
 
 Item {
     id: root
     anchors.fill: parent
     clip: true
+
+    property bool previewMode: false
+    property real surfaceOpacity: 1.0
 
     property real minWidth: 160
     property real minHeight: 60
@@ -17,7 +21,6 @@ Item {
     property real minAspect: 1.5
     property real maxAspect: 4.5
     property bool isRound: false
-    property real backgroundOpacity: (parent && parent.backgroundOpacity !== undefined) ? parent.backgroundOpacity : 1.0
 
     readonly property bool hasBattery: UPower.displayDevice.ready ? UPower.displayDevice.isLaptopBattery : !SystemInfo.isDesktop
     readonly property int batCapacity: (UPower.displayDevice.ready && hasBattery) ? Math.round(UPower.displayDevice.percentage * 100) : 0
@@ -29,9 +32,15 @@ Item {
     // readable. The estimate mirrors the shader: luma moves by wLight.
     readonly property real shadeLight: (parent && parent.shadeLight !== undefined) ? parent.shadeLight : 0
     readonly property bool darkFill: (0.299 * batColorFlat.r + 0.587 * batColorFlat.g + 0.114 * batColorFlat.b) + shadeLight < 0.5
+    readonly property bool christmasRunning: Festive.decorations && root.visible
 
     readonly property color batColorFlat: {
         if (!hasBattery) return ThemeBackend.subtext0;
+        if (Festive.decorations) {
+            if (isCharging) return Festive.green;
+            if (batCapacity <= 20) return Festive.red;
+            return Festive.blue;
+        }
         if (isCharging) return ThemeBackend.green;
         if (batCapacity <= 20) return ThemeBackend.red;
         return ThemeBackend.blue;
@@ -39,7 +48,7 @@ Item {
 
     property real animCapacity: 0
     Behavior on animCapacity {
-        enabled: root.visible
+        enabled: root.visible && !root.previewMode
         NumberAnimation { duration: 1200; easing.type: Easing.OutQuint }
     }
 
@@ -74,11 +83,11 @@ Item {
         to: Math.PI * 2
         duration: root.isCharging ? 1200 : 2200
         loops: Animation.Infinite
-        running: root.visible && root.hasBattery && root.fillLevel > 0.0 && root.fillLevel < 1.0 && root.isActivelyCharging
+        running: root.visible && !root.previewMode && root.hasBattery && root.fillLevel > 0.0 && root.fillLevel < 1.0 && root.isActivelyCharging
     }
 
     onAnimCapacityChanged: {
-        if (root.visible && root.hasBattery && root.fillLevel > 0.0 && root.fillLevel < 1.0) {
+        if (root.visible && !root.previewMode && root.hasBattery && root.fillLevel > 0.0 && root.fillLevel < 1.0) {
             if (!waveAnimation.running) waveAnimation.start();
             if (!root.isActivelyCharging) waveSettleTimer.restart();
         }
@@ -88,12 +97,16 @@ Item {
         if (!visible) {
             waveAnimation.stop();
             waveSettleTimer.stop();
-        } else if (isActivelyCharging && hasBattery && fillLevel > 0.0 && fillLevel < 1.0) {
-            waveAnimation.start();
+        } else {
+            if (hasBattery && animCapacity !== batCapacity) animCapacity = batCapacity;
+            if (!root.previewMode && isActivelyCharging && hasBattery && fillLevel > 0.0 && fillLevel < 1.0) {
+                waveAnimation.start();
+            }
         }
     }
 
     onIsChargingChanged: {
+        if (root.previewMode) return;
         if (isCharging && visible && hasBattery && fillLevel > 0.0 && fillLevel < 1.0) {
             waveAnimation.start();
             waveSettleTimer.restart();
@@ -120,12 +133,13 @@ Item {
     Rectangle {
         id: bgContainer
         anchors.fill: parent
-        color: Qt.alpha(ThemeBackend.surface0, root.backgroundOpacity * ThemeBackend.elementOpacity)
+        color: Qt.alpha(ThemeBackend.surface0, ThemeBackend.elementOpacity * root.surfaceOpacity)
         radius: ThemeBackend.borderRadius
         clip: true
 
         WallpaperBlur {
             z: -1
+            opacity: root.surfaceOpacity
             anchors.fill: parent
             radius: parent.radius
         }
@@ -141,6 +155,22 @@ Item {
             vertical: 0.0
             color1: root.batColorFlat
             color2: root.batColorFlat
+        }
+
+        Loader {
+            active: Festive.decorations && root.hasBattery && root.fillLevel > 0.001
+            anchors.fill: parent
+            sourceComponent: FestivePillCandy {
+                u: Math.max(0.55, Math.min(width, height) / 90)
+                radius: bgContainer.radius
+                fillRatio: root.fillLevel
+                vertical: false
+                marching: root.christmasRunning && root.isActivelyCharging
+                colorA: Festive.red
+                colorB: Festive.cream
+                opacity: ThemeBackend.liquidGlass ? 0.16 : 0.22
+                enabled: false
+            }
         }
 
         component BatteryContent : Item {
@@ -189,7 +219,7 @@ Item {
                         font.family: ThemeBackend.fontFamily
                         font.weight: Font.Bold
                         font.pixelSize: Math.max(Scaler.s(9), Math.min(Scaler.s(12), root.height * 0.13))
-                        color: bRoot.contentTextColor === ThemeBackend.crust ? Qt.alpha(ThemeBackend.crust, 0.85) : (root.isCharging ? ThemeBackend.green : ThemeBackend.subtext0)
+                        color: bRoot.contentTextColor === ThemeBackend.crust ? Qt.alpha(ThemeBackend.crust, 0.85) : (root.isCharging ? (Festive.decorations ? Festive.green : ThemeBackend.green) : ThemeBackend.subtext0)
                         text: root.hasBattery ? root.timeString : "AC power connected"
                         elide: Text.ElideRight
                         Layout.fillWidth: true
@@ -204,23 +234,29 @@ Item {
             iconColor: root.batColorFlat
         }
 
-        Item {
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            visible: root.hasBattery && root.fillLevel > 0.001
-
-            property real phaseOffset: Math.sin(root.wavePhase) - Math.cos(root.wavePhase)
-            property real centerOffset: root.fillLevel > 0.01 && root.fillLevel < 0.99 ? 0.375 * root.waveAmp * phaseOffset : 0
-
-            width: Math.max(0, Math.min(parent.width, (parent.width * root.fillLevel) + centerOffset))
-            clip: true
+        WaveClip {
+            anchors.fill: parent
+            visible: root.hasBattery
+            radius: bgContainer.radius
+            fillLevel: root.fillLevel
+            waveAmp: waveCanvas.waveAmp
+            phase: root.wavePhase
 
             BatteryContent {
                 width: bgContainer.width
                 height: bgContainer.height
                 contentTextColor: root.darkFill ? ThemeBackend.text : ThemeBackend.crust
                 iconColor: root.darkFill ? ThemeBackend.text : ThemeBackend.crust
+            }
+        }
+
+        Loader {
+            active: Festive.decorations
+            anchors.fill: parent
+            z: 10
+            sourceComponent: BatteryChristmasDecor {
+                running: root.christmasRunning
+                cardRadius: bgContainer.radius
             }
         }
     }

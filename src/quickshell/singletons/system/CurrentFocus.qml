@@ -4,7 +4,7 @@ import Quickshell
 import Quickshell.Hyprland
 import "../../"
 
-Item {
+RefCountedService {
     id: root
 
     property string appClass: "Desktop"
@@ -17,6 +17,22 @@ Item {
     // Super+G floating image steps aside for it.
     property bool isFullscreenActive: false
 
+    property bool hyprlandEmpty: false
+
+    onActivated: {
+        Compositor.subscribe();
+        if (Compositor.name === "hyprland" && typeof Hyprland !== "undefined") {
+            root.hyprlandEmpty = false;
+            _syncHyprlandToplevelTarget();
+            Hyprland.refreshToplevels();
+        }
+        update();
+    }
+
+    onDeactivated: {
+        hyprlandToplevelConn.target = null;
+        Compositor.unsubscribe();
+    }
 
     function setWindow(cls, title) {
         cls = String(cls || "").trim();
@@ -35,8 +51,6 @@ Item {
         root.windowTitle = "";
         root.appClass = "Desktop";
     }
-
-    property bool hyprlandEmpty: false
 
     function updateHyprland() {
         let t = Hyprland.activeToplevel;
@@ -86,17 +100,37 @@ Item {
         setDesktop();
     }
 
+    function updateUmbriel() {
+        let list = UmbrielState.windows || [];
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].active === true) {
+                setWindow(list[i].app_id, list[i].title);
+                return;
+            }
+        }
+        setDesktop();
+    }
+
     function update() {
         if (Compositor.name === "niri") updateNiri();
         else if (Compositor.name === "mango") updateMango();
+        else if (Compositor.name === "umbriel") updateUmbriel();
         else if (Compositor.name === "sway") updateSway();
         else if (Compositor.name === "hyprland") updateHyprland();
         else setDesktop();
     }
 
+    function _syncHyprlandToplevelTarget() {
+        let raw = (Compositor.name === "hyprland" && typeof Hyprland !== "undefined") ? Hyprland.activeToplevel : null;
+        let t = (raw !== undefined && raw !== null) ? raw : null;
+        if (hyprlandToplevelConn.target !== t) hyprlandToplevelConn.target = t;
+    }
+
     Connections {
-        target: Compositor.name === "hyprland" ? Hyprland : null
+        target: (Compositor.name === "hyprland" && typeof Hyprland !== "undefined") ? Hyprland : null
+        enabled: root.active
         function onActiveToplevelChanged() {
+            root._syncHyprlandToplevelTarget();
             Hyprland.refreshToplevels();
             root.updateHyprland();
         }
@@ -113,30 +147,45 @@ Item {
     }
 
     Connections {
-        target: Compositor.name === "hyprland" ? Hyprland.activeToplevel : null
+        id: hyprlandToplevelConn
+        target: null
+        enabled: root.active
         function onLastIpcObjectChanged() { root.updateHyprland(); }
         function onTitleChanged() { root.updateHyprland(); }
     }
 
     Connections {
         target: Compositor.name === "niri" ? NiriState : null
+        enabled: root.active
         function onWindowsUpdated() { root.updateNiri(); }
     }
 
     Connections {
         target: Compositor.name === "sway" ? SwayState : null
+        enabled: root.active
         function onWindowsUpdated() { root.updateSway(); }
     }
 
     Connections {
         target: Compositor.name === "mango" ? MangoState : null
+        enabled: root.active
         function onClientsUpdated() { root.updateMango(); }
     }
 
+    Connections {
+        target: Compositor.name === "umbriel" ? UmbrielState : null
+        enabled: root.active
+        function onWindowsUpdated() { root.updateUmbriel(); }
+    }
+
     Component.onCompleted: {
-        if (Compositor.name === "niri") NiriState.subscribe();
-        else if (Compositor.name === "mango") MangoState.subscribeClients();
-        else if (Compositor.name === "sway") SwayState.subscribeWindows();
-        update();
+        if (root.active) {
+            _syncHyprlandToplevelTarget();
+            update();
+        }
+    }
+
+    Component.onDestruction: {
+        hyprlandToplevelConn.target = null;
     }
 }

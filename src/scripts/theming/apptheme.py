@@ -55,6 +55,14 @@ class Context:
         qs_state = os.environ.get("QS_STATE_DIR", "")
         self.state_dir = Path(qs_state) if qs_state and os.path.isabs(qs_state) else self.state_home / "serpantinum"
         self.work = self.state_dir / "matugen"
+        qs_run = os.environ.get("QS_RUN_DIR", "")
+        xdg_runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+        if qs_run and os.path.isabs(qs_run):
+            self.run_work = Path(qs_run) / "matugen"
+        elif xdg_runtime and os.path.isabs(xdg_runtime):
+            self.run_work = Path(xdg_runtime) / "serpantinum" / "matugen"
+        else:
+            self.run_work = self.work
         self.palette = self.work / "palette.json"
         self.state_file = self.work / "apps-state.json"
         settings = os.environ.get("QS_SETTINGS", "")
@@ -131,10 +139,16 @@ def file_hash(path):
         return None
 
 
-def atomic_write(path, data, follow_symlink=False):
+def atomic_write(path, data, follow_symlink=False, sync=True):
     path = Path(path)
     if follow_symlink and path.is_symlink():
         path = Path(os.path.realpath(path))
+    if not path.is_symlink() and path.is_file():
+        try:
+            if path.read_bytes() == data:
+                return False
+        except OSError:
+            pass
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = None
     try:
@@ -145,8 +159,9 @@ def atomic_write(path, data, follow_symlink=False):
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
+            if sync:
+                handle.flush()
+                os.fsync(handle.fileno())
         if mode is not None:
             os.chmod(tmp, mode)
         else:
@@ -158,6 +173,7 @@ def atomic_write(path, data, follow_symlink=False):
         except OSError:
             pass
         raise
+    return True
 
 
 def search_path():
@@ -989,6 +1005,15 @@ def apply_gsettings(ctx, spec, mode, record):
     return code == 0, None
 
 
+def sync_color_scheme(mode):
+    if not which("gsettings"):
+        return
+    value = "'prefer-dark'" if mode == "dark" else "'default'"
+    code, current = run_quiet(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"])
+    if code == 0 and current != value:
+        run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", value])
+
+
 def undo_gsettings(saved):
     if not which("gsettings"):
         return False
@@ -1115,8 +1140,8 @@ def undo_record(record):
 
 class Lock:
     def __init__(self, ctx):
-        ctx.work.mkdir(parents=True, exist_ok=True)
-        self.path = ctx.work / "apptheme.lock"
+        ctx.run_work.mkdir(parents=True, exist_ok=True)
+        self.path = ctx.run_work / "apptheme.lock"
 
     def __enter__(self):
         self.handle = open(self.path, "w")
@@ -1141,12 +1166,12 @@ def palette_mode(ctx, explicit):
     return mode if mode in ("dark", "light") else "dark"
 
 
-def apply(ctx, enabled_override=None, mode=None, force=False, only=None):
+def apply(ctx, enabled_override=None, mode=None, force=False, only=None, color_scheme=False):
     with Lock(ctx):
-        return _apply(ctx, enabled_override, mode, force, only)
+        return _apply(ctx, enabled_override, mode, force, only, color_scheme)
 
 
-def _apply(ctx, enabled_override, mode, force, only):
+def _apply(ctx, enabled_override, mode, force, only, color_scheme=False):
     apps = load_apps(ctx)
     enabled = enabled_ids(ctx, apps, enabled_override)
     state = load_state(ctx)
@@ -1178,8 +1203,10 @@ def _apply(ctx, enabled_override, mode, force, only):
             continue
         if installed(ctx, app):
             targets.append(app)
+    if color_scheme and not any(app.id == "gtk" for app in targets):
+        sync_color_scheme(mode)
     jobs, plans = [], {}
-    stage = ctx.work / "stage"
+    stage = ctx.run_work / "stage"
     for app in targets:
         try:
             outputs = []
@@ -1230,7 +1257,7 @@ def _apply(ctx, enabled_override, mode, force, only):
             dest = job["dest"]
             try:
                 if dest.is_symlink() or file_hash(dest) != sha(data):
-                    atomic_write(dest, data)
+                    atomic_write(dest, data, sync=False)
                     changed = True
             except OSError as exc:
                 write_error = ctx.tilde(dest) + ": " + (exc.strerror or str(exc))
@@ -1277,7 +1304,10 @@ def _apply(ctx, enabled_override, mode, force, only):
     for app_id in list(state["results"]):
         if app_id not in enabled and not (only and app_id not in only):
             state["results"].pop(app_id)
-    state["results"].update(results)
+    state["results"].update({
+        k: {fk: fv for fk, fv in v.items() if fk != "changed"}
+        for k, v in results.items()
+    })
     save_state(ctx, state)
     return {"ok": all(r.get("ok") for r in results.values()), "mode": mode, "apps": results}
 
@@ -1406,6 +1436,7 @@ def main(argv=None):
     p_apply.add_argument("--mode", choices=["dark", "light"])
     p_apply.add_argument("--force", action="store_true")
     p_apply.add_argument("--only")
+    p_apply.add_argument("--sync-color-scheme", action="store_true")
     p_undo = sub.add_parser("undo")
     p_undo.add_argument("ids", nargs="+")
     p_custom = sub.add_parser("customize")
@@ -1420,7 +1451,7 @@ def main(argv=None):
         elif args.cmd == "apply":
             enabled = None if args.enabled is None else [i for i in args.enabled.split(",") if i]
             only = None if not args.only else set(args.only.split(","))
-            result = apply(ctx, enabled, args.mode, args.force, only)
+            result = apply(ctx, enabled, args.mode, args.force, only, args.sync_color_scheme)
         elif args.cmd == "undo":
             result = undo(ctx, args.ids)
         elif args.cmd == "customize":

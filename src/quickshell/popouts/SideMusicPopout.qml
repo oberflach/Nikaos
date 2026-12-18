@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Io
@@ -30,7 +31,7 @@ PanelWindow {
         right: true
     }
 
-    function s(val) { return (typeof Scaler !== "undefined") ? Scaler.s(val) : val; }
+    function s(val) { return Scaler.s(val); }
 
     property bool isVisible: SideMusicController.isVisible
     property real targetX: SideMusicController.targetX
@@ -42,103 +43,65 @@ PanelWindow {
     property int configRevision: 0
 
     Connections {
-        target: (typeof Config !== "undefined") ? Config : null
+        target: Config
         function onSettingsLoaded() {
             SideMusicController.hide();
             sideMusicPopout.configRevision++;
         }
     }
 
-    property string barStyle: {
-        let dummy = configRevision;
-        if (typeof Config === "undefined" || !Config.rawSettings || !Config.rawSettings.bar) return "modular";
-        let s = Config.rawSettings.bar.style;
-        if (typeof s === "string") return s;
-        if (s && typeof s === "object") {
-            if (s.fill || s.mode === "fill") return "fill";
-            if (s.solid || s.mode === "solid") return "solid";
-        }
-        return "modular";
-    }
+    readonly property string barStyle: SurfaceRegistry.barStyle
 
     onBarStyleChanged: {
-        SideMusicController.hide();
+        if (mountedReady) SideMusicController.hide();
     }
 
-    property bool isFill: barStyle === "fill"
-    property bool isSolid: barStyle === "solid" || barStyle === "fill"
-
-    property real barHeight: {
-        let dummy = configRevision;
-        return (typeof Config !== "undefined" && Config.rawSettings && Config.rawSettings.bar && Config.rawSettings.bar.height) ? s(Config.rawSettings.bar.height) : s(40);
-    }
+    readonly property bool isFill: SurfaceRegistry.isFillBar
+    readonly property bool isSolid: SurfaceRegistry.isSolidBar || SurfaceRegistry.isFillBar
+    readonly property real barHeight: s(SurfaceRegistry.barRawHeight)
     property real cornerRadius: ThemeBackend.borderRadius || s(12)
     property real menuMargin: isSolid ? 0 : s(8)
 
-    visible: isVisible || menuContainer.animProgress > 0.001
+    property bool mountedReady: false
+    Component.onCompleted: Qt.callLater(function() { sideMusicPopout.mountedReady = true; })
+
+    SpringProgress {
+        id: reveal
+        open: sideMusicPopout.mountedReady && sideMusicPopout.isVisible
+        openDuration: 520
+        closeDuration: 150
+    }
+
+    visible: reveal.active
 
     property real menuWidth: s(220)
     property real menuHeight: s(140)
 
-    property var playerList: {
-        if (!Mpris.players || !Mpris.players.values) return [];
-        let list = [];
-        let vals = Mpris.players.values;
-        for (let i = 0; i < vals.length; i++) {
-            if (vals[i]) list.push(vals[i]);
-        }
-        return list;
-    }
-
-    property var manualPlayer: null
-
-    property var targetPlayer: {
-        if (manualPlayer) {
-            for (let i = 0; i < playerList.length; i++) {
-                if (playerList[i] === manualPlayer) return manualPlayer;
-            }
-        }
-        return MprisController.activePlayer;
-    }
-
-    property var playerOptions: {
-        let list = playerList;
-        let names = [];
-        let counts = {};
-        for (let i = 0; i < list.length; i++) {
-            let base = list[i].identity || list[i].desktopEntry || ("Player " + (i + 1));
-            counts[base] = (counts[base] || 0) + 1;
-        }
-        for (let i = 0; i < list.length; i++) {
-            let p = list[i];
-            let base = p.identity || p.desktopEntry || ("Player " + (i + 1));
-            if (counts[base] > 1 && p.trackTitle) {
-                names.push(base + " (" + p.trackTitle + ")");
-            } else {
-                names.push(base);
-            }
-        }
-        return names;
-    }
-
-    property int currentPlayerIndex: {
-        if (!targetPlayer) return 0;
-        for (let i = 0; i < playerList.length; i++) {
-            if (playerList[i] === targetPlayer) return i;
-        }
-        return 0;
-    }
+    readonly property var playerList: MprisController.players
+    readonly property var targetPlayer: MprisController.targetPlayer
+    readonly property var playerOptions: MprisController.playerOptions
+    readonly property int currentPlayerIndex: MprisController.currentPlayerIndex
 
     function selectPlayerByIndex(idx) {
-        if (idx >= 0 && idx < playerList.length) {
-            manualPlayer = playerList[idx];
-            MprisController.setPreferred(playerList[idx]);
-        }
+        MprisController.selectPlayerByIndex(idx);
     }
 
     property bool isMediaActive: targetPlayer !== null && targetPlayer.playbackState !== MprisPlaybackState.Stopped && targetPlayer.trackTitle !== ""
     property bool isPlaying: targetPlayer ? (targetPlayer.playbackState === MprisPlaybackState.Playing || targetPlayer.isPlaying) : false
-    
+
+    readonly property bool ambientArtEnabled: {
+        let dummy = configRevision;
+        let bs = (Config.rawSettings && Config.rawSettings.bar) ? Config.rawSettings.bar : {};
+        return bs.mediaStyle === "ambient";
+    }
+
+    readonly property string artUrl: {
+        if (!targetPlayer) return "";
+        let url = (targetPlayer === MprisController.activePlayer) ? MprisController.artUrl : (targetPlayer.trackArtUrl || "");
+        if (!url) return "";
+        return (url.startsWith("file://") || url.startsWith("http")) ? url : "file://" + url;
+    }
+
     property real currentLivePosition: {
         if (!targetPlayer) return 0.0;
         let pos = (targetPlayer === MprisController.activePlayer) ? MprisController.livePosition : targetPlayer.position;
@@ -171,9 +134,7 @@ PanelWindow {
     }
 
     function formatTime(sec) {
-        sec = Math.floor(sec || 0);
-        let m = Math.floor(sec / 60), s = sec % 60;
-        return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+        return MprisController.formatTime(sec);
     }
 
     property real clampedX: {
@@ -212,18 +173,97 @@ PanelWindow {
         return Math.max(edgeBound, Math.min(sideMusicPopout.height - h - edgeBound, y));
     }
 
+    function surfaceRect() {
+        return SurfaceRegistry.itemSurfaceRect(menuContainer, menuBox);
+    }
+
+    AttachedSurface {
+        id: musicSurface
+        kind: "music"
+        visible: menuContainer.animProgress > 0.001 && menuContainer.width > 0 && menuContainer.height > 0
+        opacity: menuContainer.opacity
+        rects: [sideMusicPopout.surfaceRect()]
+        filletRadius: (sideMusicPopout.isSolid && menuContainer.dynamicCornerRadius > 0.5) ? menuContainer.dynamicCornerRadius : 0
+        attachTo: sideMusicPopout.isSolid ? ["bar"] : []
+        publishShape: sideMusicPopout.isSolid
+    }
+
+    Item {
+        id: ambientArtBackground
+        x: musicSurface.x
+        y: musicSurface.y
+        width: musicSurface.width
+        height: musicSurface.height
+        readonly property bool shown: sideMusicPopout.ambientArtEnabled && sideMusicPopout.isMediaActive && sideMusicPopout.artUrl !== "" && popoutArt.status === Image.Ready
+        opacity: musicSurface.opacity
+        visible: musicSurface.visible && artFade.opacity > 0
+
+        layer.enabled: visible
+        layer.samplerName: "src"
+        layer.effect: ShaderEffect {
+            property vector2d itemSize: musicSurface.itemSize
+            property real fillAlpha: 0
+            property vector2d origin: musicSurface.origin
+            property real smoothing: musicSurface.smoothing
+            property real dpr: musicSurface.dpr
+            property vector4d s0: musicSurface.s0
+            property vector4d s1: musicSurface.s1
+            property vector4d s2: musicSurface.s2
+            property vector4d s3: musicSurface.s3
+            property vector4d s4: musicSurface.s4
+            property vector4d s5: musicSurface.s5
+            property vector4d r0: musicSurface.r0
+            property vector4d r1: musicSurface.r1
+            property vector4d r2: musicSurface.r2
+            property vector4d r3: musicSurface.r3
+            property vector4d r4: musicSurface.r4
+            property vector4d r5: musicSurface.r5
+            property vector4d k0: musicSurface.k0
+            property vector4d k1: musicSurface.k1
+            property vector4d o0: musicSurface.o0
+            property vector4d o1: musicSurface.o1
+            fragmentShader: "file://" + Caching.serpantinumDir + "/assets/shaders/ui/surface_field_tex.frag.qsb"
+        }
+
+        Item {
+            id: artFade
+            anchors.fill: parent
+            opacity: ambientArtBackground.shown ? 1.0 : 0.0
+
+            Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+
+            BoundedImage {
+                id: popoutArt
+                anchors.fill: parent
+                anchors.margins: -sideMusicPopout.s(16)
+                source: sideMusicPopout.ambientArtEnabled ? sideMusicPopout.artUrl : ""
+                fillMode: Image.PreserveAspectCrop
+                visible: false
+            }
+
+            MultiEffect {
+                anchors.fill: popoutArt
+                source: popoutArt
+                autoPaddingEnabled: false
+                blurEnabled: true
+                blur: 1.0
+                blurMax: 16
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                color: ThemeBackend.base
+                opacity: 0.52
+            }
+        }
+    }
+
     Item {
         id: menuContainer
 
         property real dynamicCornerRadius: sideMusicPopout.isSolid ? Math.max(0, Math.min(sideMusicPopout.cornerRadius, (sideMusicPopout.isSideBar ? width : height))) : 0
 
-        property real animProgress: sideMusicPopout.isVisible ? 1.0 : 0.0
-        Behavior on animProgress {
-            NumberAnimation {
-                duration: sideMusicPopout.isVisible ? 280 : 220
-                easing.type: Easing.OutCubic
-            }
-        }
+        readonly property real animProgress: reveal.value
 
         x: {
             if (sideMusicPopout.isSolid) {
@@ -273,7 +313,7 @@ PanelWindow {
             return sideMusicPopout.menuHeight;
         }
 
-        opacity: animProgress
+        opacity: sideMusicPopout.isSolid ? ((sideMusicPopout.isVisible || animProgress > 0.001) ? 1.0 : 0.0) : Math.max(0.0, Math.min(1.0, animProgress * 1.5))
         scale: !sideMusicPopout.isSolid ? (0.92 + (0.08 * animProgress)) : 1.0
 
         transformOrigin: {
@@ -283,73 +323,10 @@ PanelWindow {
             return sideMusicPopout.alignBottom ? Item.Bottom : Item.Top;
         }
 
-        GlassFillets {
-            id: menuFillets
-            card: menuBox
-            filletRadius: (sideMusicPopout.isSolid && menuContainer.dynamicCornerRadius > 0.5) ? menuContainer.dynamicCornerRadius : 0
-            filletDir: sideMusicPopout.isSideBar
-                ? (sideMusicPopout.alignRight ? Qt.vector2d(1, 0) : Qt.vector2d(-1, 0))
-                : (sideMusicPopout.alignBottom ? Qt.vector2d(0, 1) : Qt.vector2d(0, -1))
-        }
-
-        ShaderEffect {
-            visible: sideMusicPopout.isSolid && menuContainer.dynamicCornerRadius > 0.5
-            x: {
-                if (sideMusicPopout.isSideBar) {
-                    return sideMusicPopout.alignRight ? (parent.width - menuContainer.dynamicCornerRadius) : 0;
-                }
-                return -menuContainer.dynamicCornerRadius;
-            }
-            y: {
-                if (sideMusicPopout.isSideBar) {
-                    return -menuContainer.dynamicCornerRadius;
-                }
-                return sideMusicPopout.alignBottom ? (parent.height - menuContainer.dynamicCornerRadius) : 0;
-            }
-            width: menuContainer.dynamicCornerRadius
-            height: menuContainer.dynamicCornerRadius
-            property vector2d itemSize: Qt.vector2d(width, height)
-            property real cornerIndex: {
-                if (sideMusicPopout.isSideBar) {
-                    return sideMusicPopout.alignRight ? 3.0 : 2.0;
-                }
-                return sideMusicPopout.alignBottom ? 3.0 : 1.0;
-            }
-            property color color: Qt.alpha(ThemeBackend.base, ThemeBackend.elementOpacity)
-            fragmentShader: "file://" + Caching.serpantinumDir + "/assets/shaders/ui/corner_cutout.frag.qsb"
-        }
-
-        ShaderEffect {
-            visible: sideMusicPopout.isSolid && menuContainer.dynamicCornerRadius > 0.5
-            x: {
-                if (sideMusicPopout.isSideBar) {
-                    return sideMusicPopout.alignRight ? (parent.width - menuContainer.dynamicCornerRadius) : 0;
-                }
-                return parent.width;
-            }
-            y: {
-                if (sideMusicPopout.isSideBar) {
-                    return parent.height;
-                }
-                return sideMusicPopout.alignBottom ? (parent.height - menuContainer.dynamicCornerRadius) : 0;
-            }
-            width: menuContainer.dynamicCornerRadius
-            height: menuContainer.dynamicCornerRadius
-            property vector2d itemSize: Qt.vector2d(width, height)
-            property real cornerIndex: {
-                if (sideMusicPopout.isSideBar) {
-                    return sideMusicPopout.alignRight ? 1.0 : 0.0;
-                }
-                return sideMusicPopout.alignBottom ? 2.0 : 0.0;
-            }
-            property color color: Qt.alpha(ThemeBackend.base, ThemeBackend.elementOpacity)
-            fragmentShader: "file://" + Caching.serpantinumDir + "/assets/shaders/ui/corner_cutout.frag.qsb"
-        }
-
         Rectangle {
             id: menuBox
             anchors.fill: parent
-            color: Qt.alpha(ThemeBackend.base, ThemeBackend.elementOpacity)
+            color: "transparent"
             radius: sideMusicPopout.cornerRadius
             readonly property bool flatCorners: sideMusicPopout.isSolid
             topLeftRadius: (flatCorners && (sideMusicPopout.isSideBar ? !sideMusicPopout.alignRight : !sideMusicPopout.alignBottom)) ? 0 : sideMusicPopout.cornerRadius
@@ -357,18 +334,6 @@ PanelWindow {
             bottomLeftRadius: (flatCorners && (sideMusicPopout.isSideBar ? !sideMusicPopout.alignRight : sideMusicPopout.alignBottom)) ? 0 : sideMusicPopout.cornerRadius
             bottomRightRadius: (flatCorners && (sideMusicPopout.isSideBar ? sideMusicPopout.alignRight : sideMusicPopout.alignBottom)) ? 0 : sideMusicPopout.cornerRadius
             clip: true
-
-            WallpaperBlur {
-                z: -1
-                anchors.fill: parent
-                rim: 0
-                topLeftRadius: parent.topLeftRadius
-                topRightRadius: parent.topRightRadius
-                bottomLeftRadius: parent.bottomLeftRadius
-                bottomRightRadius: parent.bottomRightRadius
-                filletRadius: menuFillets.filletRadius
-                filletDir: menuFillets.filletDir
-            }
 
             HoverHandler {
                 id: menuHoverHandler
@@ -407,9 +372,7 @@ PanelWindow {
                     Layout.preferredHeight: titleSection.implicitHeight
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        if (Caching.serpantinumDir) {
-                            Quickshell.execDetached(["bash", "-c", Caching.serpantinumDir + "/scripts/qs_manager.sh toggle music"]);
-                        }
+                        ShellRouter.toggle("music", "", sideMusicPopout.screen);
                     }
 
                     ColumnLayout {
