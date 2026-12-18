@@ -6,6 +6,13 @@ Chaque version a sa release sur GitHub, avec les notes ci-dessous :
 corrections, celui du milieu pour des nouveautés, le premier pour un grand
 changement.
 
+## 2.8.1 — 18 décembre 2026
+
+### Corrections
+- **Les actions rapides du panneau système sont de retour** (veilleuse,
+  café, etc.) : depuis la 2.8.0, elles ne se chargeaient plus et seul le
+  centre des notifications s'affichait.
+
 ## 2.8.0 — 18 décembre 2026
 
 ### Nouveautés
