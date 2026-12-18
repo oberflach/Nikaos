@@ -23,9 +23,9 @@ WallpaperTabState {
 
         // Local: the Nikaos picker keeps its own search, styles and slideshow,
         // so these upstream rows stay hidden.
-        WallpaperSearchProviderRow { id: searchProviderRow; tab: wallpaperTabRoot; visible: false }
+        WallpaperSearchProviderRow { id: searchProviderRow; tab: wallpaperTabRoot }
 
-        PickerStyleRow { tab: wallpaperTabRoot; visible: false }
+        PickerStyleRow { tab: wallpaperTabRoot }
 
         WallpaperCarouselSection { tab: wallpaperTabRoot; visible: false }
 

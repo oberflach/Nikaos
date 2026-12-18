@@ -2265,6 +2265,16 @@
       "purple": "Purple",
       "pink": "Pink",
       "history": "History"
+    },
+    "slideshow": {
+      "enable": "Auto slideshow",
+      "reset": "Reset",
+      "count": "{count} item(s)",
+      "badge_on": "Slideshow on ({count})",
+      "badge_off": "Slideshow off",
+      "mode_off": "Off",
+      "mode_random": "Random",
+      "mode_color": "By color"
     }
   },
   "weather": {

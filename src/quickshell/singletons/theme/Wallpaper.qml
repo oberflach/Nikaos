@@ -46,8 +46,10 @@ Item {
     }
 
     readonly property var pickerStyles: ["classic", "grid", "gallery"]
-    // Local: the Nikaos picker only has the classic layout.
-    readonly property string pickerStyle: "classic"
+    readonly property string pickerStyle: {
+        let v = Config.getSetting("wallpaperPicker.style", "classic");
+        return root.pickerStyles.indexOf(v) !== -1 ? v : "classic";
+    }
 
     readonly property var transitionIds: ["fade", "wipe", "circle", "swipe", "paint", "wave", "blinds", "clock", "hex", "ink"]
     readonly property var transitionModes: ["random", "custom"]

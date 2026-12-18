@@ -291,6 +291,18 @@ Item {
                     }
                 }
 
+                // Local (Nikaos): slideshow, delete, save and source badge.
+                WallpaperCardActions {
+                    anchors.fill: parent
+                    anchors.margins: card.host.s(10)
+                    host: card.host
+                    fileName: card.fileName
+                    fileUrl: card.fileUrl
+                    posterUrl: card.posterUrl
+                    isVideo: card.isVideo
+                    shown: card.selected || bodyRoot.hovered || card.controlsAlwaysVisible
+                }
+
                 Loader {
                     id: favoriteButtonLoader
                     active: card.host.currentFilter !== "Search" && card.selected

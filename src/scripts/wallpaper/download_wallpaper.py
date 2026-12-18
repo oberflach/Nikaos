@@ -38,6 +38,22 @@ def sniff_image_type(path):
     return None
 
 
+def sniff_video_type(path):
+    # Local (Nikaos): animated wallpapers are videos, not images.
+    try:
+        if os.path.getsize(path) < 4096:
+            return None
+        with open(path, "rb") as f:
+            head = f.read(32)
+    except OSError:
+        return None
+    if head[4:8] == b"ftyp":
+        return "mp4"
+    if head[:4] == b"\x1a\x45\xdf\xa3":
+        return "webm"
+    return None
+
+
 def resolve_from_cache(cache_dir, filename):
     if not cache_dir or not filename:
         return "", ""
@@ -64,7 +80,7 @@ def resolve_from_cache(cache_dir, filename):
     return "", ""
 
 
-def download_attempt(url, out_path, referer):
+def download_attempt(url, out_path, referer, video=False):
     curl_bin = shutil.which("curl")
     if curl_bin:
         cmd = [
@@ -76,7 +92,7 @@ def download_attempt(url, out_path, referer):
             "--connect-timeout",
             "8",
             "--max-time",
-            "25",
+            "600" if video else "25",
             "--retry",
             "1",
             "--retry-delay",
@@ -84,7 +100,7 @@ def download_attempt(url, out_path, referer):
             "-A",
             USER_AGENT,
             "-H",
-            f"Accept: {ACCEPT_HEADER}",
+            "Accept: */*" if video else f"Accept: {ACCEPT_HEADER}",
             "-o",
             out_path,
         ]
@@ -92,7 +108,7 @@ def download_attempt(url, out_path, referer):
             cmd.extend(["-e", referer])
         cmd.append(url)
         try:
-            proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=610 if video else 30)
             return proc.returncode == 0
         except (OSError, subprocess.SubprocessError):
             return False
@@ -135,6 +151,7 @@ def main():
     parser.add_argument("--cache-dir", default="")
     parser.add_argument("--filename", default="")
     parser.add_argument("--dest", required=True)
+    parser.add_argument("--video", action="store_true")
     args = parser.parse_args()
 
     url = args.url.strip()
@@ -161,6 +178,10 @@ def main():
     for r in (referer, origin_ref, ""):
         if r not in referers:
             referers.append(r)
+    if args.video:
+        # One try only: a video is large and a retry with another referer
+        # would just download it again.
+        referers = referers[:1]
 
     detected = None
     try:
@@ -169,9 +190,9 @@ def main():
                 os.unlink(part_path)
             except OSError:
                 pass
-            if not download_attempt(url, part_path, ref):
+            if not download_attempt(url, part_path, ref, args.video):
                 continue
-            detected = sniff_image_type(part_path)
+            detected = sniff_video_type(part_path) if args.video else sniff_image_type(part_path)
             if detected:
                 break
 

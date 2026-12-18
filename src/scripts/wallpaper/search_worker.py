@@ -285,6 +285,77 @@ def iter_wallhaven_results(query, run_dir, status_out, max_results=0):
         status_out["state"] = "done" if emitted > 0 else "empty"
 
 
+def iter_animated_results(query, cache_dir, session, status_out):
+    # Local (Nikaos): animated wallpapers from motionbgs and moewalls. Each
+    # script prints "poster|video|fallback|source:id" lines; both run at once.
+    import queue
+    out = queue.Queue()
+    procs = []
+    scripts = ("motionbgs_search.py", "moewalls_search.py")
+    for name in scripts:
+        offset_file = os.path.join(cache_dir, "search_offsets", f"{session}_{name.split('_')[0]}")
+        os.makedirs(os.path.dirname(offset_file), exist_ok=True)
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, "-u", os.path.join(SCRIPT_DIR, name), query, "40", "", offset_file],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+        except OSError:
+            continue
+        procs.append(proc)
+
+        def pump(p=proc):
+            try:
+                for line in p.stdout:
+                    out.put(line)
+            except (OSError, ValueError):
+                pass
+            out.put(None)
+
+        threading.Thread(target=pump, daemon=True).start()
+
+    emitted = 0
+    finished = 0
+    try:
+        while finished < len(procs) and not STOP_EVENT.is_set():
+            try:
+                line = out.get(timeout=0.25)
+            except queue.Empty:
+                continue
+            if line is None:
+                finished += 1
+                continue
+            parts = line.strip().split("|")
+            if len(parts) < 2 or not parts[0] or not parts[1]:
+                continue
+            source = parts[3].split(":", 1)[0] if len(parts) > 3 else ""
+            emitted += 1
+            yield {
+                "thumb": parts[0],
+                "image": parts[1],
+                "referer": "",
+                "width": 0,
+                "height": 0,
+                "title": "",
+                "source": source,
+                "isVideo": True,
+            }
+    finally:
+        for proc in procs:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except (subprocess.TimeoutExpired, OSError):
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+    if "state" not in status_out:
+        status_out["state"] = "done" if emitted > 0 else "empty"
+
+
 def iter_web_results(query, screen_w, screen_h, max_pages, control_file, status_out):
     seen = set()
     engines = (get_ddg_links.iter_ddg_results, get_bing_links.iter_bing_results)
@@ -386,6 +457,8 @@ def run_search(args):
     status_out = {}
     if args.provider == "wallhaven":
         source_iter = iter_wallhaven_results(args.query, args.run_dir, status_out, max_results=0)
+    elif args.provider == "animated":
+        source_iter = iter_animated_results(args.query, args.cache_dir, args.session, status_out)
     else:
         source_iter = iter_web_results(args.query, args.width, args.height, args.max_pages, control_file, status_out)
 
@@ -450,6 +523,8 @@ def run_search(args):
                 "width": int(cand.get("width") or 0),
                 "height": int(cand.get("height") or 0),
                 "title": cand.get("title") or "",
+                "source": cand.get("source") or "",
+                "isVideo": bool(cand.get("isVideo")),
             }
             saved_items.append(record)
             with STATE_LOCK:
@@ -562,7 +637,7 @@ def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--query", required=True)
     parser.add_argument("--session", type=int, default=0)
-    parser.add_argument("--provider", choices=("ddg", "wallhaven"), default="ddg")
+    parser.add_argument("--provider", choices=("ddg", "wallhaven", "animated"), default="ddg")
     parser.add_argument("--search-dir", required=True)
     parser.add_argument("--cache-dir", required=True)
     parser.add_argument("--run-dir", required=True)
