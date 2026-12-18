@@ -6,6 +6,33 @@ Chaque version a sa release sur GitHub, avec les notes ci-dessous :
 corrections, celui du milieu pour des nouveautés, le premier pour un grand
 changement.
 
+## 2.8.0 — 18 décembre 2026
+
+### Nouveautés
+- **Mise à jour vers Serpantinum 2.7.4** : nouveaux modules et styles de
+  barre, éditeur de widgets, presse-papiers et pipette de couleur, réglage de
+  la luminosité, nouvel affichage du volume et de la luminosité, préréglages de
+  la communauté, nouvelles langues. Sans télémétrie ni décorations de Noël.
+- **Nouveau sélecteur de fonds d'écran** : trois styles au choix (classique,
+  grille, galerie) dans Paramètres > Fond d'écran.
+- **Fonds animés** : le bouton **ANIM** de la recherche trouve des fonds
+  animés sur motionbgs et moewalls.
+- **Ajouter un résultat de recherche** : clique pour le prévisualiser, puis
+  sur **↓** pour le garder ; il est rangé dans `photo/` ou `video/`.
+- **Diaporama** : bouton **+** sur chaque fond pour l'ajouter, et un tiroir en
+  haut du sélecteur pour le mode (aléatoire, par couleur), l'intervalle et la
+  remise à zéro.
+- Bouton pour supprimer un fond, et badges MB / MW qui indiquent d'où vient
+  un fond animé.
+- Les widgets image lisent aussi les vidéos (en boucle, sans le son).
+- Hyprland : les fenêtres vidéo flottantes (image dans l'image) restent
+  au-dessus et se déplacent à la souris ou avec Super+Alt.
+
+### Corrections
+- Le sélecteur de fonds ne plante plus quand il s'ouvre en zoomant.
+- Le réglage de la nuance des icônes refonctionne.
+- Une vidéo de test oubliée n'apparaît plus au milieu de l'écran.
+
 ## 2.7.1 — 8 novembre 2026
 
 ### Corrections (application Android Nikaos Linux)
