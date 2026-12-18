@@ -7,7 +7,7 @@ import "../../reusables/guide"
 
 // Local: per-icon shades of the wallpaper accent for the bar modules.
 SettingsBlob {
-    id: section
+    id: shadesSection
     required property var tab
     readonly property var rootObj: tab.rootObj
     // Safe while the tab is being torn down and rootObj is already gone.
@@ -26,7 +26,7 @@ SettingsBlob {
     })
 
     SettingsRow {
-        rootObj: section.tab.rootObj
+        rootObj: shadesSection.tab.rootObj
         settingId: "icon_shades"
         icon: "󰏘"
         title: I18n.t("guide.theme.iconshades.title", "Icon shades")
@@ -34,15 +34,15 @@ SettingsBlob {
         searchKeywords: "icon shade hue tint colour color nuance bar modules wifi bluetooth volume battery cpu ram"
 
         ClickButton {
-            implicitHeight: section.s(30)
+            implicitHeight: shadesSection.s(30)
             buttonText: I18n.t("guide.theme.iconshades.reset", "Reset")
             buttonIcon: "󰑐"
             accentColor: ThemeBackend.surface0
             textColor: ThemeBackend.text
             cornerRadius: ThemeBackend.borderRadius
-            horizontalPadding: section.s(12)
-            iconFontSize: section.s(14)
-            textFontSize: section.s(11)
+            horizontalPadding: shadesSection.s(12)
+            iconFontSize: shadesSection.s(14)
+            textFontSize: shadesSection.s(11)
             onTriggered: ThemeBackend.resetIconShades()
         }
     }
@@ -53,24 +53,24 @@ SettingsBlob {
         delegate: SettingsRow {
             id: shadeRow
             required property var modelData
-            readonly property var info: section.iconShadeMeta[modelData] || ({ "icon": "", "name": modelData })
+            readonly property var info: shadesSection.iconShadeMeta[modelData] || ({ "icon": "", "name": modelData })
             readonly property var params: ThemeBackend.iconShadeParams(modelData)
             readonly property color swatch: ThemeBackend.iconShade(modelData)
             Layout.fillWidth: true
-            rootObj: section.tab.rootObj
+            rootObj: shadesSection.tab.rootObj
             icon: info.icon
             title: info.name
             description: I18n.t("guide.theme.iconshades.hue", "Hue") + " " + Math.round(params.h * 360) + "° · "
                 + I18n.t("guide.theme.iconshades.light", "Brightness") + " " + Math.round(params.l * 100) + "%"
 
             RowLayout {
-                spacing: section.s(6)
+                spacing: shadesSection.s(6)
 
                 Rectangle {
                     Layout.alignment: Qt.AlignVCenter
-                    implicitWidth: section.s(26)
-                    implicitHeight: section.s(18)
-                    radius: section.s(6)
+                    implicitWidth: shadesSection.s(26)
+                    implicitHeight: shadesSection.s(18)
+                    radius: shadesSection.s(6)
                     color: shadeRow.swatch
                     border.width: 1
                     border.color: Qt.alpha(ThemeBackend.surface2, 0.6)
@@ -79,14 +79,14 @@ SettingsBlob {
                     text: "T"
                     color: ThemeBackend.subtext0
                     font.family: ThemeBackend.fontFamily
-                    font.pixelSize: section.s(10)
+                    font.pixelSize: shadesSection.s(10)
                     Layout.alignment: Qt.AlignVCenter
                 }
                 Draggable {
                     Layout.alignment: Qt.AlignVCenter
-                    Layout.rightMargin: section.s(6)
-                    implicitWidth: section.s(120)
-                    implicitHeight: section.s(16)
+                    Layout.rightMargin: shadesSection.s(6)
+                    implicitWidth: shadesSection.s(120)
+                    implicitHeight: shadesSection.s(16)
                     from: -0.5
                     to: 0.5
                     stepSize: 0.01
@@ -107,14 +107,14 @@ SettingsBlob {
                     text: "L"
                     color: ThemeBackend.subtext0
                     font.family: ThemeBackend.fontFamily
-                    font.pixelSize: section.s(10)
+                    font.pixelSize: shadesSection.s(10)
                     Layout.alignment: Qt.AlignVCenter
                 }
                 Draggable {
                     Layout.alignment: Qt.AlignVCenter
-                    Layout.rightMargin: section.s(6)
-                    implicitWidth: section.s(120)
-                    implicitHeight: section.s(16)
+                    Layout.rightMargin: shadesSection.s(6)
+                    implicitWidth: shadesSection.s(120)
+                    implicitHeight: shadesSection.s(16)
                     from: -0.5
                     to: 0.5
                     stepSize: 0.01
