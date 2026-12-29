@@ -22,6 +22,50 @@ HostedPanel {
 
     readonly property string scriptDir: Caching.serpantinumDir + "/scripts/wallpaper"
 
+    // Local: hold Space to hide the picker and look at the wallpaper.
+    property bool isPeeking: false
+    opacity: window.isPeeking ? 0.0 : 1.0
+    Behavior on opacity { NumberAnimation { duration: 120 } }
+    Keys.onPressed: (event) => {
+        if (event.key !== Qt.Key_Space || searchInput.hasFocus) return;
+        if (!event.isAutoRepeat) window.isPeeking = true;
+        event.accepted = true;
+    }
+    Keys.onReleased: (event) => {
+        if (event.key !== Qt.Key_Space || event.isAutoRepeat || !window.isPeeking) return;
+        window.isPeeking = false;
+        event.accepted = true;
+    }
+
+    // Local: per-site counters, and keeping the search alive 30 min once closed.
+    property var siteCounts: ({})
+    property var siteRecent: ({})
+    property var siteStates: ({})
+    property bool keepAlive: false
+    Timer {
+        id: keepAliveTimer
+        interval: 30 * 60 * 1000
+        onTriggered: window.keepAlive = false
+    }
+    Timer {
+        id: siteRecentTimer
+        interval: 4000
+        onTriggered: window.siteRecent = ({})
+    }
+    function countSites(batch) {
+        let counts = Object.assign({}, window.siteCounts);
+        let recent = Object.assign({}, window.siteRecent);
+        for (let i = 0; i < batch.length; i++) {
+            let source = window.getSearchSource(batch[i].fileName);
+            if (!source) continue;
+            counts[source] = (counts[source] || 0) + 1;
+            recent[source] = (recent[source] || 0) + 1;
+        }
+        window.siteCounts = counts;
+        window.siteRecent = recent;
+        siteRecentTimer.restart();
+    }
+
     property string widgetArg: ""
     property string targetWallName: ""
     property bool initialFocusSet: false
@@ -52,6 +96,7 @@ HostedPanel {
     // --- Local (Nikaos) additions -------------------------------------------
     // Animated search (motionbgs + moewalls), toggled by the ANIM button.
     property bool searchAnimatedOnly: false
+    property int searchQuality: 2160 // smallest video height the animated search keeps
 
     function getSearchSource(fileName) {
         let m = window.searchMetaLookup[fileName];
@@ -64,11 +109,17 @@ HostedPanel {
     function sourceBadgeLabel(source) {
         if (source === "motionbgs") return "MB";
         if (source === "moewalls") return "MW";
+        if (source === "desktophut") return "DH";
+        if (source === "wallpaperwaifu") return "WW";
+        if (source === "livewallpapers4free") return "L4";
         return "";
     }
     function sourceBadgeColor(source) {
         if (source === "motionbgs") return "#5e81ac";
         if (source === "moewalls") return "#d08770";
+        if (source === "desktophut") return "#a3be8c";
+        if (source === "wallpaperwaifu") return "#b48ead";
+        if (source === "livewallpapers4free") return "#ebcb8b";
         return ThemeBackend.surface2;
     }
 
@@ -139,6 +190,16 @@ HostedPanel {
     readonly property string previewCacheDir: Caching.getCacheDir("wallpaper") + "/preview"
     property string currentPreviewName: ""
     property string currentPreviewFile: ""
+    // Local: once another wallpaper is shown, the preview file gets deleted.
+    Connections {
+        target: Wallpaper
+        function onWallpaperChanged(screenName, path, transition) {
+            if (window.currentPreviewFile !== "" && path !== window.currentPreviewFile) {
+                window.currentPreviewName = "";
+                window.currentPreviewFile = "";
+            }
+        }
+    }
     property bool isAddingToLibrary: false
     property string libraryAddingName: ""
 
@@ -237,7 +298,7 @@ HostedPanel {
     readonly property bool isClassic: window.pickerStyle === "classic"
     readonly property var wallpaperModel: displayModel
     readonly property var pickerView: view
-    readonly property real toolbarTopMargin: window.isClassic ? window.s(65) : window.contentTop - window.s(48) - window.toolbarGap
+    readonly property real toolbarTopMargin: window.isClassic ? window.s(65) + Math.max(0, (window.height - window.s(650)) / 2) : window.contentTop - window.s(48) - window.toolbarGap
     property int gridColumns: 1
     property real contentTop: 0
     readonly property real toolbarGap: window.s(Festive.decorations ? 36 : 8)
@@ -603,6 +664,10 @@ HostedPanel {
                     if (nextState === "waiting") {
                         Qt.callLater(function() { if (!window._destroyed) window.maybeRequestMoreSearch(); });
                     }
+                } else if (msg.type === "site") {
+                    let states = Object.assign({}, window.siteStates);
+                    states[msg.source] = msg.state;
+                    window.siteStates = states;
                 } else if (msg.type === "item" && msg.item) {
                     window.queueSearchItem(msg.item);
                 }
@@ -890,6 +955,51 @@ HostedPanel {
         window.setWallpaperOnMonitors(finalPath, randomTransition);
     }
 
+    // Local: on a search result, first Enter previews, second Enter downloads.
+    function enterOnWallpaper(safeFileName, isVideo) {
+        if (window.currentFilter === "Search" && window.hasSearched) {
+            if (window.isDownloadingWallpaper && window.currentDownloadName === safeFileName) return;
+            if (window.currentPreviewName === safeFileName && window.currentPreviewFile !== "") {
+                window.addSearchResultToLibrary(safeFileName);
+                return;
+            }
+        }
+        if (window.currentFilter !== "Search") {
+            if (window.enteredName === safeFileName) {
+                let item = displayModel.get(view.currentIndex);
+                let toPath = (url) => url ? decodeURIComponent(String(url).replace("file://", "")) : "";
+                window.toggleSlideshowItem(toPath(item.fileUrl), isVideo, toPath(item.posterUrl));
+                return;
+            }
+            window.enteredName = safeFileName;
+        }
+        window.applyWallpaper(safeFileName, isVideo);
+    }
+    property string enteredName: ""
+
+    // Local: Backspace asks before deleting; Enter confirms, Backspace cancels.
+    property var pendingDelete: null
+    function toggleDeleteRequest() {
+        if (window.pendingDelete) { window.pendingDelete = null; return; }
+        if (view.currentIndex < 0 || view.currentIndex >= displayModel.count) return;
+        let item = displayModel.get(view.currentIndex);
+        if (!item || !item.fileName) return;
+        window.pendingDelete = {
+            "fileName": String(item.fileName),
+            "fileUrl": String(item.fileUrl || ""),
+            "isVideo": !!item.isVideo,
+            "posterUrl": String(item.posterUrl || "")
+        };
+    }
+    function confirmDelete() {
+        let d = window.pendingDelete;
+        if (!d) return;
+        window.pendingDelete = null;
+        window.enteredName = "";
+        window.deleteWallpaperFile(d.fileName, d.fileUrl, d.isVideo, d.posterUrl);
+    }
+    onCurrentFilterChanged: { window.pendingDelete = null; if (window.currentFilter !== "Search") window.infoOpen = false; }
+
     property bool _searchSessionActive: false
 
     QtObject {
@@ -908,7 +1018,9 @@ HostedPanel {
                 query: searchState.query,
                 searched: searchState.searched,
                 lastName: searchState.lastName,
-                sessionId: searchState.sessionId
+                sessionId: searchState.sessionId,
+                animated: window.searchAnimatedOnly,
+                quality: window.searchQuality
             });
         }
 
@@ -928,7 +1040,7 @@ HostedPanel {
         printErrors: false
     }
 
-    readonly property int maxSearchWallpapers: 200
+    readonly property int maxSearchWallpapers: 1000000
 
     function sendSearchCommand(cmd) {
         if (searchProcess.running && searchProcess.stdinEnabled) {
@@ -1030,7 +1142,16 @@ HostedPanel {
 
     onVisibleChanged: {
         if (!visible) {
+            if (window.hasSearched) {
+                window.keepAlive = true;
+                keepAliveTimer.restart();
+            }
+            // Local: clean the search files 30 min after leaving.
+            Quickshell.execDetached(["bash", window.scriptDir + "/search_cleanup.sh", "arm"]);
             window._refreshedForDisplay = false;
+            window.isPeeking = false;
+            window.pendingDelete = null;
+            window.enteredName = "";
             window.isExiting = false;
             exitAnim.stop();
             window.initialFocusSet = false;
@@ -1070,7 +1191,12 @@ HostedPanel {
                 if (!window._destroyed && !window.visible) gc();
             });
         } else {
+            Quickshell.execDetached(["bash", window.scriptDir + "/search_cleanup.sh", "disarm"]);
+            keepAliveTimer.stop();
+            window.keepAlive = false;
             window.pickerStyle = window.configuredStyle;
+            // Local: the picker may stay in memory, so refresh the library on open.
+            window.triggerIndexer();
             window.isExiting = false;
             exitAnim.stop();
             window.loadMonitors();
@@ -1148,6 +1274,7 @@ HostedPanel {
         if ((searchInput.text.trim() === "" && !window.searchAnimatedOnly) || window.isApplying) return;
 
         searchInput.focus = false;
+        view.forceActiveFocus();
         window.allowAddAnimation = false;
         window.isModelChanging = true;
         window.searchSessionId++;
@@ -1159,6 +1286,9 @@ HostedPanel {
         window.searchSeenKeys = ({});
         window.searchMetaLookup = ({});
         window.searchMetaVersion++;
+        window.siteCounts = ({});
+        window.siteRecent = ({});
+        window.siteStates = ({});
         window.downloadErrorMessage = "";
         downloadErrorTimer.stop();
         window._lastSearchFolderCount = 0;
@@ -1189,6 +1319,8 @@ HostedPanel {
 
         window._moreRequested = false;
         window._scrollRate = 0;
+        // Local: the previous search is of no use any more.
+        Quickshell.execDetached(["bash", window.scriptDir + "/search_cleanup.sh", "new"]);
         window._lastScrollTs = 0;
         window.sendSearchCommand("stop");
         searchProcess.running = false;
@@ -1207,7 +1339,8 @@ HostedPanel {
             "--max-results", String(window.maxSearchWallpapers),
             "--max-pages", "0",
             "--batch-size", "20",
-            "--on-demand"
+            "--on-demand",
+            "--quality", String(window.searchQuality)
         ];
         searchProcess.running = true;
         window._searchSessionActive = true;
@@ -1230,6 +1363,9 @@ HostedPanel {
     readonly property int classicDecodeHeight: Math.round(window.itemHeight + window.s(30))
 
     Timer { id: scrollThrottle; interval: 140 }
+    // Local: while cards fly past, a video waits until the selection rests.
+    property real lastNavTime: 0
+    property bool rapidNav: false
     property bool isFilterAnimating: false
     Timer { id: filterAnimationTimer; interval: 300; onTriggered: window.isFilterAnimating = false }
     property bool isItemAnimating: false
@@ -1477,6 +1613,8 @@ HostedPanel {
                     searchState.searched = !!data.searched;
                     searchState.lastName = data.lastName || "";
                     searchState.sessionId = data.sessionId || 0;
+                    window.searchAnimatedOnly = !!data.animated;
+                    window.searchQuality = [1080, 1440, 2160].indexOf(data.quality) >= 0 ? data.quality : 2160;
                     searchState._lastSavedJson = searchState.serialized();
                     searchState._hasPersistedState = true;
 
@@ -1512,6 +1650,8 @@ HostedPanel {
                         map[it.fileName] = {
                             fullUrl: it.fullUrl || "",
                             referer: it.referer || "",
+                            preview: it.preview || "",
+                            tags: it.tags || [],
                             width: Number(it.width || 0),
                             height: Number(it.height || 0),
                             title: it.title || "",
@@ -1579,6 +1719,11 @@ HostedPanel {
     Process {
         id: indexProcess
         running: false
+        onRunningChanged: {
+            if (running || !window.indexPending) return;
+            window.indexPending = false;
+            Qt.callLater(function() { if (!window._destroyed) window.triggerIndexer(); });
+        }
         // Local: serpantinum-core indexes; transcode.py adds the photo/ and
         // video/ subfolders and points videos at their screen-sized copies.
         command: ["bash", "-c",
@@ -1605,9 +1750,12 @@ HostedPanel {
         }
     }
 
+    // Local: never cut an index run short; run once more after it instead.
+    property bool indexPending: false
     function triggerIndexer() {
         if (indexProcess.running) {
-            indexProcess.running = false;
+            window.indexPending = true;
+            return;
         }
         indexProcess.running = true;
     }
@@ -2072,11 +2220,18 @@ HostedPanel {
         sequence: "Return"
         enabled: window.visible && !searchInput.hasFocus && !window.isScrollingBlocked && !window.isApplying
         onActivated: {
+            if (window.pendingDelete) { window.confirmDelete(); return; }
             if (view.currentIndex >= 0 && view.currentIndex < displayModel.count) {
                 let item = displayModel.get(view.currentIndex);
-                if (item && item.fileName) window.applyWallpaper(String(item.fileName), !!item.isVideo);
+                if (item && item.fileName) window.enterOnWallpaper(String(item.fileName), !!item.isVideo);
             }
         }
+    }
+    Shortcut {
+        sequence: "Backspace"
+        autoRepeat: false
+        enabled: window.visible && !searchInput.hasFocus && !window.isScrollingBlocked && !window.isApplying && window.currentFilter !== "Search"
+        onActivated: window.toggleDeleteRequest()
     }
     Shortcut {
         sequence: "F"
@@ -2130,6 +2285,8 @@ HostedPanel {
             meta[sFn] = {
                 fullUrl: record.fullUrl || "",
                 referer: record.referer || "",
+                preview: record.preview || "",
+                tags: record.tags || [],
                 width: Number(record.width || 0),
                 height: Number(record.height || 0),
                 title: record.title || "",
@@ -2162,6 +2319,7 @@ HostedPanel {
         if (batch.length === 0) return;
 
         searchProxyModel.append(batch);
+        window.countSites(batch);
 
         if (window.currentFilter === "Search") {
             let isFirst = displayModel.count === 0;
@@ -2349,6 +2507,11 @@ HostedPanel {
         }
 
         onCurrentIndexChanged: {
+            let navTime = Date.now();
+            window.rapidNav = navTime - window.lastNavTime < 350;
+            window.lastNavTime = navTime;
+            window.pendingDelete = null;
+            window.enteredName = "";
             if (!window.isModelChanging) {
                 view.syncSettledIndex();
             }
@@ -2416,7 +2579,71 @@ HostedPanel {
         }
 
         header: Item { width: Math.max(0, (view.width / 2) - ((window.itemWidth * 1.5) / 2) + window.selectedCenterOffset) }
-        footer: Item { width: Math.max(0, (view.width / 2) - ((window.itemWidth * 1.5) / 2) - window.selectedCenterOffset) }
+        // Local: the footer is not part of the model, so these cards can't be selected.
+        footer: Item {
+            id: endCards
+            width: Math.max(0, (view.width / 2) - ((window.itemWidth * 1.5) / 2) - window.selectedCenterOffset)
+
+            readonly property bool shown: window.isClassic && (window.visible || window.isExiting) && displayModel.count > 0
+            readonly property bool loading: window.currentFilter === "Search" && window.isSearchAlive && !window.isSearchPaused && displayModel.count < window.maxSearchWallpapers
+
+            Row {
+                Repeater {
+                    model: !endCards.shown ? 0 : (endCards.loading ? 3 : 1)
+                    delegate: Item {
+                        id: endCard
+                        required property int index
+
+                        readonly property int dist: Math.max(1, Math.min(6, displayModel.count - Math.max(0, view.settledIndex) + index))
+                        readonly property real sideScale: Math.max(0.58, Math.pow(0.88, dist - 1))
+                        readonly property real cardHeight: window.itemHeight * Math.max(0.62, Math.pow(0.90, dist - 1))
+                        property real hop: 0
+
+                        width: window.itemWidth * 0.48 * sideScale
+                        height: cardHeight
+                        y: (endCards.parent ? endCards.parent.height / 2 : 0) - height / 2 + window.s(25) - hop
+
+                        SequentialAnimation on hop {
+                            running: endCards.loading && window.visible
+                            loops: Animation.Infinite
+                            onRunningChanged: if (!running) endCard.hop = 0
+                            PauseAnimation { duration: endCard.index * 150 }
+                            NumberAnimation { from: 0; to: window.s(18); duration: 350; easing.type: Easing.OutQuad }
+                            NumberAnimation { to: 0; duration: 350; easing.type: Easing.InQuad }
+                            PauseAnimation { duration: 600 - endCard.index * 150 }
+                        }
+
+                        Item {
+                            anchors.centerIn: parent
+                            anchors.horizontalCenterOffset: -(window.skewFactor * height) / 2
+                            width: parent.width
+                            height: parent.height
+                            transform: Matrix4x4 { property real s: window.skewFactor; matrix: Qt.matrix4x4(1, s, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1) }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: window.borderWidth
+                                radius: ThemeBackend.borderRadius
+                                color: ThemeBackend.surface0
+                                opacity: 0.85
+                                border.width: window.borderWidth
+                                border.color: ThemeBackend.surface2
+                            }
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            visible: !endCards.loading
+                            text: "E\nN\nD"
+                            horizontalAlignment: Text.AlignHCenter
+                            color: ThemeBackend.text
+                            font.pixelSize: window.s(40)
+                            font.bold: true
+                        }
+                    }
+                }
+            }
+        }
         model: displayModel
 
         MouseArea {
@@ -2438,6 +2665,7 @@ HostedPanel {
                 readonly property bool showCardBody: window.isClassic && (window.visible || window.isExiting) && !delegateRoot.isPooled
 
                 Component.onDestruction: {
+                    dropClip();
                     delegateRoot.isDestroyed = true;
                     if (delegateRoot.isPlayingVideo || (window.globalPreviewPlayer && cardBodyLoader.item && cardBodyLoader.item.previewOutput && window.globalPreviewPlayer.videoOutput === cardBodyLoader.item.previewOutput)) {
                         window.resetPreviewPlayer();
@@ -2496,16 +2724,77 @@ HostedPanel {
                 readonly property real targetHeight: isVisuallyEnlarged ? (window.itemHeight + window.s(30)) : (window.itemHeight * Math.max(0.62, Math.pow(0.90, Math.max(0, dist - 1))))
                 property bool isPlayingVideo: false
 
+                // Local: videos are framed like the screen (as the compiled copy is),
+                // for the still picture and the moving one alike.
+                readonly property real mediaHeight: isVideo || clipUrl !== "" ? window.classicImageWidth * window.transcodeScreenH / window.transcodeScreenW : window.classicImageHeight
+
+                // Local: the chosen video plays at once, while its card slides in.
+                // A search result plays the site's small clip, fetched when chosen.
+                readonly property bool isSearchCard: window.currentFilter === "Search"
+                readonly property string clipUrl: {
+                    let _v = window.searchMetaVersion;
+                    let meta = isSearchCard ? window.searchMetaLookup[safeFileName] : null;
+                    return meta && meta.preview ? String(meta.preview) : "";
+                }
+                property string clipPath: ""
+                onClipUrlChanged: dropClip()
+                readonly property bool wantsAutoPlay: isCurrent && (isSearchCard ? clipUrl !== "" : isVideo) && window.isClassic && window.visible && !window.isExiting
+                property bool autoStarted: false
+                onWantsAutoPlayChanged: {
+                    if (wantsAutoPlay) return;
+                    autoStarted = false;
+                    if (isPlayingVideo) { window.resetPreviewPlayer(); isPlayingVideo = false; }
+                    dropClip();
+                }
+                // The clip only lasts while its card is chosen.
+                function dropClip() {
+                    clipFetcher.running = false;
+                    clipPath = "";
+                    if (clipFetcher.target !== "") Quickshell.execDetached(["rm", "-f", "--", clipFetcher.target]);
+                }
+                Process {
+                    id: clipFetcher
+                    property string target: ""
+                    onExited: (exitCode) => {
+                        if (exitCode === 0 && delegateRoot.wantsAutoPlay) delegateRoot.clipPath = target;
+                        else Quickshell.execDetached(["rm", "-f", "--", target]);
+                    }
+                }
+                Timer {
+                    interval: window.rapidNav ? 220 : 1
+                    running: delegateRoot.wantsAutoPlay && delegateRoot.isSearchCard && delegateRoot.clipPath === ""
+                    onTriggered: {
+                        let url = delegateRoot.clipUrl;
+                        let ext = url.split("?")[0].endsWith(".webm") ? ".webm" : ".mp4";
+                        clipFetcher.running = false;
+                        clipFetcher.target = Caching.getCacheDir("wallpaper") + "/search_clips/" + delegateRoot.safeFileName + ext;
+                        clipFetcher.command = ["curl", "-fsSL", "--create-dirs", "--max-time", "60", "--max-filesize", "30M",
+                            "-A", "Mozilla/5.0", "-e", url.split("/").slice(0, 3).join("/") + "/", "-o", clipFetcher.target, "--", url];
+                        clipFetcher.running = true;
+                    }
+                }
+                Timer {
+                    interval: window.rapidNav ? 220 : 1
+                    running: delegateRoot.wantsAutoPlay && !delegateRoot.autoStarted && cardBodyLoader.item !== null && (!delegateRoot.isSearchCard || delegateRoot.clipPath !== "")
+                    onTriggered: {
+                        delegateRoot.autoStarted = true;
+                        if (!delegateRoot.isPlayingVideo) delegateRoot.toggleVideoPlay();
+                    }
+                }
+
                 function toggleVideoPlay() {
                     if (isPlayingVideo) {
                         window.resetPreviewPlayer();
                         isPlayingVideo = false;
                     } else {
+                        if (isSearchCard && clipPath === "") return;
                         window.resetPreviewPlayer();
                         let player = window.ensurePreviewPlayer();
                         isPlayingVideo = true;
                         player.videoOutput = cardBodyLoader.item ? cardBodyLoader.item.previewOutput : null;
-                        player.source = delegateRoot.itemFileUrl !== "" ? delegateRoot.itemFileUrl : ("file://" + window.srcDir + "/" + window.getOriginalFileName(delegateRoot.safeFileName));
+                        // Local: play the screen-sized copy when it is ready.
+                        let copy = (window.thumbLookup[delegateRoot.safeFileName] || {}).transcodedPath;
+                        player.source = isSearchCard ? "file://" + clipPath : copy ? "file://" + copy : (delegateRoot.itemFileUrl !== "" ? delegateRoot.itemFileUrl : ("file://" + window.srcDir + "/" + window.getOriginalFileName(delegateRoot.safeFileName)));
                         player.play();
                     }
                 }
@@ -2599,15 +2888,16 @@ HostedPanel {
                                         anchors.centerIn: parent ? parent : undefined
                                         anchors.horizontalCenterOffset: window.s(-50)
                                         width: window.classicImageWidth
-                                        height: window.classicImageHeight
+                                        height: delegateRoot.mediaHeight
                                         fillMode: Image.PreserveAspectCrop
                                         source: delegateRoot.isVideo ? (delegateRoot.itemPosterUrl !== "" ? delegateRoot.itemPosterUrl : "") : delegateRoot.itemFileUrl
                                         asynchronous: true
                                         cache: false
                                         opacity: (status === Image.Ready && source.toString() !== "") ? 1.0 : 0.0
                                         Behavior on opacity { enabled: !delegateRoot.isPooled; NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
-                                        sourceSize.width: window.classicDecodeWidth
-                                        sourceSize.height: window.classicDecodeHeight
+                                        // Local: in screen pixels, or a scaled screen (150 %) shows them soft.
+                                        sourceSize.width: Math.round(window.classicDecodeWidth * Screen.devicePixelRatio)
+                                        sourceSize.height: Math.round((delegateRoot.isVideo ? delegateRoot.mediaHeight : window.classicDecodeHeight) * Screen.devicePixelRatio)
 
                                         property int retryCount: 0
                                         onStatusChanged: {
@@ -2641,7 +2931,7 @@ HostedPanel {
                                         anchors.centerIn: parent ? parent : undefined
                                         anchors.horizontalCenterOffset: window.s(-50)
                                         width: window.classicImageWidth
-                                        height: window.classicImageHeight
+                                        height: delegateRoot.mediaHeight
                                         active: delegateRoot.isPlayingVideo
                                         visible: delegateRoot.isPlayingVideo && window.previewPlaying
                                         sourceComponent: Component {
@@ -2689,7 +2979,12 @@ HostedPanel {
                                                 IconButton {
                                                     glassShadow: 0
                                                     id: videoActionButton
-                                                    anchors.centerIn: parent
+                                                    // Local: out of the way, in the bottom right corner.
+                                                    anchors.right: parent.right
+                                                    anchors.bottom: parent.bottom
+                                                    anchors.rightMargin: delegateRoot.isVisuallyEnlarged ? window.s(30) : window.s(12)
+                                                    anchors.bottomMargin: window.s(14)
+                                                    visible: delegateRoot.isVisuallyEnlarged
                                                     size: window.s(50)
                                                     cornerRadius: window.s(16)
                                                     iconFontSize: window.s(20)
@@ -2836,6 +3131,225 @@ HostedPanel {
         }
     }
 
+    Rectangle {
+        id: deleteConfirm
+        anchors.centerIn: parent
+        anchors.verticalCenterOffset: window.s(25)
+        z: 300
+        visible: window.pendingDelete !== null
+        width: confirmColumn.width + window.s(48)
+        height: confirmColumn.height + window.s(32)
+        radius: ThemeBackend.borderRadius
+        color: ThemeBackend.base
+        border.width: window.s(2)
+        border.color: ThemeBackend.red
+
+        MouseArea { anchors.fill: parent }
+
+        Column {
+            id: confirmColumn
+            anchors.centerIn: parent
+            spacing: window.s(10)
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "Supprimer définitivement ce fond ?"
+                color: ThemeBackend.text
+                font.pixelSize: window.s(20)
+                font.bold: true
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "Entrée : supprimer     ⌫ : annuler"
+                color: ThemeBackend.subtext0
+                font.pixelSize: window.s(15)
+            }
+        }
+    }
+
+    // Local: what the site says about the chosen result. A thin strip under the
+    // card; Down (or a tap) opens it, then scrolls; Up scrolls back and closes.
+    property bool infoOpen: false
+    readonly property var infoMeta: {
+        let _v = window.searchMetaVersion;
+        let i = view.settledIndex;
+        if (window.currentFilter !== "Search" || !window.hasSearched || i < 0 || i >= displayModel.count) return null;
+        let meta = window.searchMetaLookup[String(displayModel.get(i).fileName)];
+        return meta && (meta.title || (meta.tags && meta.tags.length > 0)) ? meta : null;
+    }
+    onInfoMetaChanged: infoFlick.contentY = 0
+
+    function infoDown() {
+        if (!window.infoMeta) return;
+        if (!window.infoOpen) { window.infoOpen = true; return; }
+        infoFlick.contentY = Math.min(Math.max(0, infoFlick.contentHeight - infoFlick.height), infoFlick.contentY + window.s(48));
+    }
+    function infoUp() {
+        if (infoFlick.contentY > 0) infoFlick.contentY = Math.max(0, infoFlick.contentY - window.s(48));
+        else window.infoOpen = false;
+    }
+    function searchTag(tag) {
+        window.infoOpen = false;
+        searchInput.text = tag;
+        window.triggerOnlineSearch();
+    }
+    Shortcut { sequence: "Down"; enabled: window.visible && window.isClassic && window.currentFilter === "Search" && !searchInput.hasFocus && !window.isApplying; onActivated: window.infoDown() }
+    Shortcut { sequence: "Up"; enabled: window.visible && window.isClassic && window.currentFilter === "Search" && !searchInput.hasFocus && !window.isApplying; onActivated: window.infoUp() }
+
+    Rectangle {
+        id: infoBubble
+        z: 260
+        readonly property bool shown: window.isClassic && window.infoMeta !== null
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: parent.height / 2 + window.itemHeight / 2 + window.s(45)
+        width: window.infoOpen ? window.s(620) : window.s(320)
+        height: window.infoOpen ? window.s(112) : window.s(26)
+        radius: window.s(13)
+        color: Qt.alpha(ThemeBackend.base, window.infoOpen ? 0.95 : 0.6)
+        border.width: 1
+        border.color: Qt.alpha(ThemeBackend.text, window.infoOpen ? 0.18 : 0.08)
+        opacity: shown ? 1.0 : 0.0
+        visible: opacity > 0.01
+        clip: true
+        Behavior on width { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
+        Behavior on height { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: 180 } }
+
+        // Closed: a hint of the text, enough to make you want to open it.
+        Text {
+            visible: !window.infoOpen
+            anchors.fill: parent
+            anchors.leftMargin: window.s(14)
+            anchors.rightMargin: window.s(14)
+            verticalAlignment: Text.AlignVCenter
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            text: window.infoMeta ? "▾  " + (window.infoMeta.title || window.infoMeta.tags.join(", ")) : ""
+            color: ThemeBackend.subtext0
+            font.family: ThemeBackend.fontFamily
+            font.pixelSize: window.s(11)
+        }
+        MouseArea {
+            anchors.fill: parent
+            enabled: !window.infoOpen
+            cursorShape: Qt.PointingHandCursor
+            onClicked: window.infoOpen = true
+        }
+
+        Flickable {
+            id: infoFlick
+            visible: window.infoOpen
+            anchors.fill: parent
+            anchors.margins: window.s(12)
+            contentWidth: width
+            contentHeight: infoColumn.height
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+            Behavior on contentY { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+            Column {
+                id: infoColumn
+                width: infoFlick.width
+                spacing: window.s(8)
+
+                Text {
+                    width: parent.width - window.s(30)
+                    wrapMode: Text.WordWrap
+                    text: window.infoMeta ? (window.infoMeta.title || "") : ""
+                    color: ThemeBackend.text
+                    font.family: ThemeBackend.fontFamily
+                    font.pixelSize: window.s(13)
+                    font.bold: true
+                }
+                Flow {
+                    width: parent.width
+                    spacing: window.s(6)
+                    Repeater {
+                        model: window.infoMeta && window.infoMeta.tags ? window.infoMeta.tags : []
+                        delegate: Rectangle {
+                            required property var modelData
+                            width: tagLabel.implicitWidth + window.s(18)
+                            height: window.s(24)
+                            radius: height / 2
+                            color: tagMouse.containsMouse ? ThemeBackend.mauve : ThemeBackend.surface0
+                            Text {
+                                id: tagLabel
+                                anchors.centerIn: parent
+                                text: parent.modelData
+                                color: tagMouse.containsMouse ? ThemeBackend.crust : ThemeBackend.text
+                                font.family: ThemeBackend.fontFamily
+                                font.pixelSize: window.s(11)
+                            }
+                            MouseArea {
+                                id: tagMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: window.searchTag(String(parent.modelData))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Closes by touch or mouse.
+        Text {
+            visible: window.infoOpen
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.margins: window.s(10)
+            text: "▴"
+            color: ThemeBackend.subtext0
+            font.pixelSize: window.s(16)
+            MouseArea { anchors.fill: parent; anchors.margins: -window.s(8); cursorShape: Qt.PointingHandCursor; onClicked: window.infoOpen = false }
+        }
+    }
+
+    // Local: one small wave card per site, filled relative to the fullest one.
+    Row {
+        id: siteBoard
+        z: 250
+        anchors.horizontalCenter: parent.horizontalCenter
+        // The counters move down, a bit shorter, while the info bubble is open.
+        readonly property bool aside: window.infoOpen && window.infoMeta !== null
+        y: parent.height / 2 + window.itemHeight / 2 + window.s(aside ? 165 : 75)
+        spacing: window.s(10)
+        visible: window.currentFilter === "Search" && window.hasSearched && window.searchAnimatedOnly
+        Behavior on y { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
+
+        readonly property var sites: ["motionbgs", "moewalls", "desktophut", "wallpaperwaifu", "livewallpapers4free"]
+        readonly property var totals: sites.map(k => window.siteCounts[k] || 0)
+        readonly property int most: Math.max(0, ...totals)
+        readonly property int least: Math.min(...totals)
+        readonly property int mostRecent: Math.max(0, ...sites.map(k => window.siteRecent[k] || 0))
+
+        Repeater {
+            model: siteBoard.sites
+            delegate: SystemUsageCard {
+                required property string modelData
+                readonly property int total: window.siteCounts[modelData] || 0
+                readonly property string siteState: window.siteStates[modelData] || ""
+
+                width: window.s(132)
+                height: siteBoard.aside ? window.s(72) : window.s(92)
+                Behavior on height { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                compact: true
+                scaleFunc: window.s
+                title: modelData === "wallpaperwaifu" ? "waifu" : (modelData === "livewallpapers4free" ? "lw4free" : modelData)
+                icon: siteState === "loading" ? "…" : (siteState === "error" ? "!" : (siteState === "empty" ? "–" : (siteState === "ok" ? "✓" : "·")))
+                iconTextColor: siteState === "error" ? ThemeBackend.red : ThemeBackend.subtext0
+                valueText: String(total)
+                subText: (window.siteRecent[modelData] || 0) > 0 ? "+" + window.siteRecent[modelData] : ""
+                // Never quite full, so the wave stays visible on the leader.
+                value: siteBoard.most > 0 ? 0.88 * total / siteBoard.most : 0
+                colorFill: (window.siteRecent[modelData] || 0) > 0 && window.siteRecent[modelData] === siteBoard.mostRecent ? ThemeBackend.green
+                    : (total > 0 && total === siteBoard.most ? ThemeBackend.mauve
+                    : (total === siteBoard.least ? ThemeBackend.peach : ThemeBackend.blue))
+            }
+        }
+    }
+
     Loader {
         id: styleLoader
         anchors.fill: parent
@@ -2870,7 +3384,7 @@ HostedPanel {
 
         WallpaperBlur {
             id: filterBarBlur
-            surfaceEnabled: window.visible && !window.toolbarOnArc
+            surfaceEnabled: window.visible && !window.toolbarOnArc && !window.isPeeking
             z: -1
             anchors.fill: parent
             radius: parent.radius
@@ -3339,6 +3853,7 @@ HostedPanel {
                 transform: Translate { x: window.arcShift(searchContainer, 0); y: window.arcShift(searchContainer, 1) }
                 property bool isSearchOpen: window.currentFilter === "Search"
                 property real openWidth: window.s(34) + window.s(6) + window.s(220) + window.s(6) + window.s(34) + window.s(6) + window.s(34)
+                    + (window.searchAnimatedOnly ? window.s(6) + window.s(132) : 0)
                 property real closedWidth: window.s(34)
                 width: isSearchOpen ? openWidth : closedWidth
                 height: window.s(34)
@@ -3548,8 +4063,61 @@ HostedPanel {
                     }
                     onClicked: {
                         window.searchAnimatedOnly = !window.searchAnimatedOnly;
+                        searchState.save();
                         animatedOnlyBtn.requestPaint();
                         if (window.hasSearched || window.searchAnimatedOnly) window.triggerOnlineSearch();
+                    }
+                }
+
+                // Local: smallest definition kept, "this one and above".
+                Rectangle {
+                    id: qualitySelector
+                    anchors.left: animatedOnlyBtn.right
+                    anchors.leftMargin: window.s(6)
+                    anchors.verticalCenter: parent.verticalCenter
+                    opacity: searchContainer.isSearchOpen && window.searchAnimatedOnly ? 1.0 : 0.0
+                    visible: opacity > 0.01
+                    Behavior on opacity { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                    width: window.s(132)
+                    height: window.s(34)
+                    radius: ThemeBackend.borderRadius
+                    color: Qt.alpha(ThemeBackend.surface1, ThemeBackend.elementOpacity)
+
+                    Row {
+                        anchors.fill: parent
+                        anchors.margins: window.s(3)
+                        Repeater {
+                            model: [{ h: 1080, label: "1080p" }, { h: 1440, label: "1440p" }, { h: 2160, label: "4K" }]
+                            delegate: Rectangle {
+                                required property var modelData
+                                readonly property bool chosen: window.searchQuality === modelData.h
+                                width: parent.width / 3
+                                height: parent.height
+                                radius: Math.max(0, ThemeBackend.borderRadius - window.s(3))
+                                color: chosen ? ThemeBackend.green : (qualityMouse.containsMouse ? ThemeBackend.surface2 : "transparent")
+                                Behavior on color { ColorAnimation { duration: 150 } }
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: parent.modelData.label
+                                    color: parent.chosen ? ThemeBackend.crust : ThemeBackend.subtext0
+                                    font.family: ThemeBackend.fontFamily
+                                    font.pixelSize: window.s(10)
+                                    font.bold: true
+                                }
+                                MouseArea {
+                                    id: qualityMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (window.isApplying || window.searchQuality === parent.modelData.h) return;
+                                        window.searchQuality = parent.modelData.h;
+                                        searchState.save();
+                                        if (window.hasSearched) window.triggerOnlineSearch();
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -22,6 +22,7 @@ GuideTab {
             "customBackground": "",
             "promptBackdropMode": "desktop",
             "wallpaperBlur": 50,
+            "promptBlur": -1,
             "introMode": "custom",
             "introPool": ["wave"]
         })
@@ -51,6 +52,9 @@ GuideTab {
         let v = Number(lockscreenSettings.wallpaperBlur);
         return isNaN(v) ? 50 : Math.max(0, Math.min(100, Math.round(v)));
     }
+    // Local: blur of the password screen; unset (-1) follows the lock screen blur.
+    readonly property bool promptBlurSet: Number(lockscreenSettings.promptBlur) >= 0
+    readonly property int currentPromptBlur: promptBlurSet ? Math.min(100, Math.round(Number(lockscreenSettings.promptBlur))) : currentWallpaperBlur
     readonly property bool currentFingerprintEnabled: lockscreenSettings.fingerprintEnabled !== false
     readonly property bool currentAttemptLimitEnabled: lockscreenSettings.attemptLimitEnabled === true
     readonly property int currentPasswordMaxAttempts: lockscreenSettings.passwordMaxAttempts !== undefined ? Number(lockscreenSettings.passwordMaxAttempts) : 5

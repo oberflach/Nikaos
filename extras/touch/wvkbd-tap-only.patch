@@ -1,0 +1,794 @@
+Nikaos patch for wvkbd v0.21.1 (https://git.sr.ht/~proycon/wvkbd), GPL-3.0.
+Adds --tap-only, a close key, --enter/--close/--accent-text colours, and fixes
+a doubled keyboard surface. See README.md next to this file.
+
+diff --git a/config.mobintl.h b/config.mobintl.h
+index fd6591a..697719c 100644
+--- a/config.mobintl.h
++++ b/config.mobintl.h
+@@ -30,6 +30,28 @@ struct clr_scheme schemes[] = {
+   .text = {.color = UINT32_MAX},
+   .font = DEFAULT_FONT,
+   .rounding = DEFAULT_ROUNDING,
++},
++{
++  .bg = {.bgra = {15, 15, 15, 255}},
++  .fg = {.bgra = {250, 180, 137, 255}},
++  .high = {.bgra = {100, 100, 100, 255}},
++  .swipe = {.bgra = {100, 255, 100, 64}},
++  .text = {.bgra = {27, 17, 17, 255}},
++  .text_press = {.color = UINT32_MAX},
++  .text_swipe = {.color = UINT32_MAX},
++  .font = DEFAULT_FONT,
++  .rounding = DEFAULT_ROUNDING,
++},
++{
++  .bg = {.bgra = {15, 15, 15, 255}},
++  .fg = {.bgra = {168, 139, 243, 255}},
++  .high = {.bgra = {100, 100, 100, 255}},
++  .swipe = {.bgra = {100, 255, 100, 64}},
++  .text = {.bgra = {27, 17, 17, 255}},
++  .text_press = {.color = UINT32_MAX},
++  .text_swipe = {.color = UINT32_MAX},
++  .font = DEFAULT_FONT,
++  .rounding = DEFAULT_ROUNDING,
+ }
+ };
+ 
+diff --git a/keyboard.c b/keyboard.c
+index ea3be7e..7bf7a66 100644
+--- a/keyboard.c
++++ b/keyboard.c
+@@ -369,6 +369,7 @@ kbd_unpress_key(struct kbd *kb, uint32_t time)
+ void
+ kbd_release_key(struct kbd *kb, uint32_t time)
+ {
++    bool close = kb->last_press && kb->last_press->type == Close;
+     kbd_unpress_key(kb, time);
+     if (kb->print_intersect && kb->last_swipe) {
+         printf("\n");
+@@ -379,6 +380,9 @@ kbd_release_key(struct kbd *kb, uint32_t time)
+     }
+ 
+     kbd_clear_last_popup(kb);
++    if (close) {
++        kbd_close_requested();
++    }
+ }
+ 
+ void
+@@ -417,7 +421,7 @@ kbd_motion_key(struct kbd *kb, uint32_t time, uint32_t x, uint32_t y)
+ void
+ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
+ {
+-    if ((kb->compose == 1) && (k->type != Compose) && (k->type != Mod)) {
++    if ((kb->compose == 1) && (k->type != Compose) && (k->type != Mod) && (k->type != Close)) {
+         if ((k->type == NextLayer) || (k->type == BackLayer) ||
+             ((k->type == Code) && (k->code == KEY_SPACE))) {
+             kb->compose = 0;
+@@ -539,6 +543,10 @@ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
+             }
+         }
+         break;
++    case Close:
++        kb->last_swipe = kb->last_press = k;
++        kbd_draw_key(kb, k, Press);
++        break;
+     case Copy:
+         // copy code as unicode chr by setting a temporary keymap
+         kb->last_swipe = kb->last_press = k;
+diff --git a/keyboard.h b/keyboard.h
+index f1cf4c0..e3be15d 100644
+--- a/keyboard.h
++++ b/keyboard.h
+@@ -24,6 +24,7 @@ enum key_type {
+ 	NextLayer, // Layout switch to the next layout in the layers sequence
+ 	Compose,   // Compose modifier key, switches to a specific associated layout
+ 	           // upon next keypress
++	Close,     // Hides the keyboard on release
+ 	EndRow,    // Incidates the end of a key row
+ 	Last,      // Indicated the end of a layout
+ };
+@@ -159,6 +160,9 @@ void kbd_switch_layout(struct kbd *kb, struct layout *l, size_t layer_index);
+ void create_and_upload_keymap(struct kbd *kb, const char *name, uint32_t comp_unichr);
+ int64_t monotime();
+ 
++// Implemented in main.c: the user pressed a Close key.
++void kbd_close_requested(void);
++
+ #ifndef LAYOUT
+ #error "make sure to define LAYOUT"
+ #endif
+diff --git a/layout.mobintl.h b/layout.mobintl.h
+index d42c19f..1fb7c00 100644
+--- a/layout.mobintl.h
++++ b/layout.mobintl.h
+@@ -238,9 +238,10 @@ static struct key keys_full[] = {
+   {",", "'", 1.0, Code, KEY_COMMA, &layouts[ComposeMath]},
+   {"", "Tab", 4.0, Code, KEY_SPACE},
+   {".", "?", 1.0, Code, KEY_DOT, &layouts[ComposePunctuation]},
+-  {"Enter", "Enter", 1.5, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 1.5, Code, KEY_ENTER, .scheme = 2},
+ 
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -312,9 +313,10 @@ static struct key keys_full_wide[] = {
+   {",", "'", 1.0, Code, KEY_COMMA, &layouts[ComposeMath]},
+   {"", "Tab", 4.0, Code, KEY_SPACE},
+   {".", "?", 1.0, Code, KEY_DOT, &layouts[ComposePunctuation]},
+-  {"Enter", "Enter", 1.5, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 1.5, Code, KEY_ENTER, .scheme = 2},
+ 
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -371,9 +373,10 @@ static struct key keys_special[] = {
+   {",", "'", 1.0, Code, KEY_COMMA, &layouts[ComposeMath]},
+   {"", "Tab", 4.0, Code, KEY_SPACE},
+   {".", "?", 1.0, Code, KEY_DOT, &layouts[ComposePunctuation]},
+-  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 2},
+ 
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -423,9 +426,10 @@ static struct key keys_specialpad[] = {
+   {"-", "_", 1.0, Code, KEY_MINUS},
+   {"0", ")", 1.0, Code, KEY_0},
+   {"=", "+", 1.0, Code, KEY_EQUAL},
+-  {"↵", "↵", 1.0, Code, KEY_ENTER, .scheme = 1},
++  {"↵", "↵", 1.0, Code, KEY_ENTER, .scheme = 2},
+   //{",", "'", 1.0, Code, KEY_COMMA},
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -473,9 +477,10 @@ static struct key keys_simple[] = {
+   {",", "'", 0.75, Code, KEY_COMMA, &layouts[ComposeBracket]},
+   {"", "Tab", 3.0, Code, KEY_SPACE},
+   {".", "?", 1.0, Code, KEY_DOT, &layouts[ComposePunctuation]},
+-  {"Enter", "Enter", 1.5, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 1.5, Code, KEY_ENTER, .scheme = 2},
+ 
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -501,9 +506,10 @@ static struct key keys_dialer[] = {
+   {"#", "#", 1.0, Code, KEY_3, 0, Shift},
+   {"", "", 0.0, EndRow},
+   {"⌨͕", "⌨͔", 1.0, NextLayer, .scheme = 1},
+-  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 2},
+ 
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -567,9 +573,10 @@ static struct key keys_cyrillic[] = {
+   {",", "'", 1.0, Code, KEY_EQUAL, &layouts[ComposeMath]},
+   {"", "Tab", 4.0, Code, KEY_SPACE},
+   {".", "?", 1.0, Code, KEY_SLASH, &layouts[ComposePunctuation]},
+-  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 2},
+ 
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -630,9 +637,10 @@ static struct key keys_arabic[] = {
+   {"⇧", "⇫", 1.0, Mod, Shift, .scheme = 1},
+   {"Cmp", "Cmp", 1.0, Compose, .scheme = 1},
+   {"", "Tab", 5.0, Code, KEY_SPACE},
+-  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 2},
+ 
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -690,9 +698,10 @@ static struct key keys_georgian[] = {
+   {"⇧", "⇫", 1.0, Mod, Shift, .scheme = 1},
+   {"Cmp", "Cmp", 1.0, Compose, .scheme = 1},
+   {"", "Tab", 5.0, Code, KEY_SPACE},
+-  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 2},
+ 
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -757,9 +766,10 @@ static struct key keys_persian[] = {
+   {"", "Tab", 4.0, Code, KEY_SPACE},
+   {"⥣", "↥", 1.0, Code, KEY_GRAVE},
+   {"؟", "!", 1.0, Code, KEY_SLASH, &layouts[ComposePunctuation]},
+-  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 2},
+ 
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -818,9 +828,10 @@ static struct key keys_greek[] = {
+   {",", "'", 1.0, Code, KEY_COMMA, &layouts[ComposeMath]},
+   {"", "Tab", 5, Code, KEY_SPACE},
+   {".", "\"", 1.0, Code, KEY_DOT, &layouts[ComposePunctuation]},
+-  {"Enter", "Enter", 2, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 2, Code, KEY_ENTER, .scheme = 2},
+ 
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -868,9 +879,10 @@ static struct key keys_hebrew[] = {
+   {"", "Tab", 3.5, Code, KEY_SPACE},
+   {".", "?", 1.0, Code, KEY_SLASH, &layouts[ComposePunctuation]},
+   {"?", "?", 1.0, Code, KEY_SLASH, &layouts[ComposePunctuation], Shift},
+-  {"Enter", "Enter", 1.5, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 1.5, Code, KEY_ENTER, .scheme = 2},
+ 
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -894,6 +906,7 @@ static struct key keys_compose_a[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -918,6 +931,7 @@ static struct key keys_compose_e[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -935,6 +949,7 @@ static struct key keys_compose_y[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -958,6 +973,7 @@ static struct key keys_compose_u[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -982,6 +998,7 @@ static struct key keys_compose_o[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1006,6 +1023,7 @@ static struct key keys_compose_i[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1052,7 +1070,8 @@ static struct key keys_emoji[] = {
+   {"👋", "🙌", 1.0, Copy, 0x1f44b, 0, 0x1f64c},
+   {"👍", "✅", 1.0, Copy, 0x1f44d, 0, 0x2705},
+   {"👎", "💪", 1.0, Copy, 0x1f44e, 0, 0x1f4aa},
+-  {"Enter", "Enter", 1.0, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 1.0, Code, KEY_ENTER, .scheme = 2},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1065,7 +1084,7 @@ static struct key keys_nav[] = {
+ 
+   {"q", "q", 1.0, Code, KEY_Q, .scheme = 1},
+   {"←", "←", 1.0, Code, KEY_LEFT, .scheme = 1},
+-  {"Enter", "Enter", 1.0, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 1.0, Code, KEY_ENTER, .scheme = 2},
+   {"→", "→", 1.0, Code, KEY_RIGHT, .scheme = 1},
+   {"", "", 0.0, EndRow},
+ 
+@@ -1073,6 +1092,7 @@ static struct key keys_nav[] = {
+   {"", "↹", 1.0, Code, KEY_SPACE, .scheme = 1},
+   {"↓", "↓", 1.0, Code, KEY_DOWN, .scheme = 1},
+   {"⇊", "⇊", 1.0, Code, KEY_PAGEDOWN, .scheme = 1},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1098,6 +1118,7 @@ static struct key keys_index[] = {
+   {"فر", "فر", 1.0, Layout, 0, &layouts[Persian], .scheme = 1},
+   {"აბგ", "აბგ", 1.0, Layout, 0, &layouts[Georgian], .scheme = 1},
+   {"א", "א", 1.0, Layout, 0, &layouts[Hebrew], .scheme = 1},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1155,9 +1176,10 @@ static struct key keys_landscape[] = {
+   {",", "'", 1.0, Code, KEY_COMMA, &layouts[ComposeMath]},
+   {"", "Tab", 5.0, Code, KEY_SPACE},
+   {".", "?", 1.0, Code, KEY_DOT, &layouts[ComposePunctuation]},
+-  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 2},
+ 
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1214,9 +1236,10 @@ static struct key keys_landscape_special[] = {
+   {"", "Tab", 5.0, Code, KEY_SPACE},
+   {"Alt", "Alt", 1.0, Mod, Alt, .scheme = 1},
+   {"AGr", "AGr", 1.0, Mod, AltGr, .scheme = 1},
+-  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 1},
++  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 2},
+ 
+   /* end of layout */
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1230,6 +1253,7 @@ static struct key keys_compose_w[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1247,6 +1271,7 @@ static struct key keys_compose_r[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1266,6 +1291,7 @@ static struct key keys_compose_t[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1279,6 +1305,7 @@ static struct key keys_compose_p[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1299,6 +1326,7 @@ static struct key keys_compose_s[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1316,6 +1344,7 @@ static struct key keys_compose_d[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1329,6 +1358,7 @@ static struct key keys_compose_f[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1345,6 +1375,7 @@ static struct key keys_compose_g[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1361,6 +1392,7 @@ static struct key keys_compose_h[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1375,6 +1407,7 @@ static struct key keys_compose_j[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1391,6 +1424,7 @@ static struct key keys_compose_k[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1408,6 +1442,7 @@ static struct key keys_compose_l[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1425,6 +1460,7 @@ static struct key keys_compose_z[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1439,6 +1475,7 @@ static struct key keys_compose_x[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1458,6 +1495,7 @@ static struct key keys_compose_c[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1469,6 +1507,7 @@ static struct key keys_compose_v[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1482,6 +1521,7 @@ static struct key keys_compose_b[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1501,6 +1541,7 @@ static struct key keys_compose_n[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1514,6 +1555,7 @@ static struct key keys_compose_m[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1528,6 +1570,7 @@ static struct key keys_compose_cyr_i[] = {
+   {"", "", 0.0, EndRow},
+   {"Абв", "Абв", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1541,6 +1584,7 @@ static struct key keys_compose_cyr_j[] = {
+   {"", "", 0.0, EndRow},
+   {"Абв", "Абв", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1554,6 +1598,7 @@ static struct key keys_compose_cyr_e[] = {
+   {"", "", 0.0, EndRow},
+   {"Абв", "Абв", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1567,6 +1612,7 @@ static struct key keys_compose_cyr_u[] = {
+   {"", "", 0.0, EndRow},
+   {"Абв", "Абв", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1580,6 +1626,7 @@ static struct key keys_compose_cyr_l[] = {
+   {"", "", 0.0, EndRow},
+   {"Абв", "Абв", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1593,6 +1640,7 @@ static struct key keys_compose_cyr_n[] = {
+   {"", "", 0.0, EndRow},
+   {"Абв", "Абв", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1607,6 +1655,7 @@ static struct key keys_compose_cyr_che[] = {
+   {"", "", 0.0, EndRow},
+   {"Абв", "Абв", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1621,6 +1670,7 @@ static struct key keys_compose_cyr_tse[] = {
+   {"", "", 0.0, EndRow},
+   {"Абв", "Абв", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1635,6 +1685,7 @@ static struct key keys_compose_cyr_g[] = {
+   {"", "", 0.0, EndRow},
+   {"Абв", "Абв", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1648,6 +1699,7 @@ static struct key keys_compose_cyr_k[] = {
+   {"", "", 0.0, EndRow},
+   {"Абв", "Абв", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1666,6 +1718,7 @@ static struct key keys_compose_math[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1689,6 +1742,7 @@ static struct key keys_compose_punctuation[] = {
+   {"", "", 0.0, EndRow},
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"", "", 9, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+ 
+@@ -1712,5 +1766,6 @@ static struct key keys_compose_bracket[] = {
+   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+   {"Ctr", "Ctr", 1.0, Mod, Ctrl, .scheme = 1},
+   {"", "", 8, Pad},
++  {"▼", "▼", 1.2, Close, .scheme = 3},
+   {"", "", 0.0, Last},
+ };
+diff --git a/main.c b/main.c
+index 221fecc..8da87e3 100644
+--- a/main.c
++++ b/main.c
+@@ -142,6 +142,18 @@ static void im_done(void *data, struct zwp_input_method_v2 *zwp_input_method_v2)
+ static void im_unavailable(void *data, struct zwp_input_method_v2 *zwp_input_method_v2);
+ static void redimension_keyboard();
+ static void show();
++// Set by show(), cleared by hide(): see show().
++static bool show_wanted = false;
++
++/* --tap-only: in --auto mode, focusing a text field is not enough to open the
++ * keyboard, the user has to tap. The taps and window changes are reported by
++ * an external watcher: SIGRTMIN+1 tap, +2 double tap, +3 window changed. */
++static bool tap_only = false;
++static bool im_active = false;
++static bool dismissed = false;       // closed by hand: only a double tap reopens
++static int64_t last_tap = -10000;    // ms
++static int64_t dismissed_at = -10000;
++static int64_t hide_at = 0;          // pending hide after a focus loss, 0 = none
+ static void hide();
+ 
+ /* event handlers */
+@@ -529,12 +541,61 @@ static const struct wp_fractional_scale_v1_listener
+ void
+ im_activate(void *data, struct zwp_input_method_v2 *zwp_input_method_v2)
+ {
+-    show();
++    im_active = true;
++    // Some apps drop and retake the focus while typing: keep the keyboard.
++    hide_at = 0;
++    if (!tap_only || (!dismissed && monotime() - last_tap < 800)) {
++        show();
++    }
+ }
+ 
+ void
+ im_deactivate(void *data, struct zwp_input_method_v2 *zwp_input_method_v2)
+ {
++    im_active = false;
++    if (tap_only) {
++        hide_at = monotime() + 250;
++    } else {
++        hide();
++    }
++}
++
++static void
++dismiss()
++{
++    dismissed = true;
++    dismissed_at = monotime();
++    hide();
++}
++
++void
++kbd_close_requested(void)
++{
++    dismiss();
++}
++
++static void
++user_tapped(bool twice)
++{
++    // The tap that closed the keyboard must not reopen it.
++    if (monotime() - dismissed_at < 600) {
++        return;
++    }
++    if (twice) {
++        dismissed = false;
++    }
++    last_tap = monotime();
++    if (im_active && !dismissed) {
++        show();
++    }
++}
++
++static void
++window_changed()
++{
++    dismissed = false;
++    last_tap = -10000;
++    hide_at = 0;
+     hide();
+ }
+ 
+@@ -746,6 +807,7 @@ list_layers()
+ void
+ hide()
+ {
++    show_wanted = false;
+     if (!layer_surface) {
+         return;
+     }
+@@ -802,7 +864,14 @@ show()
+         return;
+     }
+ 
++    show_wanted = true;
+     refresh_available_dimension();
++    // The roundtrips above dispatch events, so show() or hide() may have run
++    // again meanwhile. Creating a second surface here would orphan the first
++    // one: it stays on screen and keeps its exclusive zone.
++    if (layer_surface || !show_wanted) {
++        return;
++    }
+     redimension_keyboard();
+ 
+     draw_surf.surf = wl_compositor_create_surface(compositor);
+@@ -1115,6 +1184,23 @@ main(int argc, char **argv)
+         } else if ((!strcmp(argv[i], "-auto")) ||
+                    (!strcmp(argv[i], "--auto"))) {
+             im_auto = true;
++        } else if (!strcmp(argv[i], "--tap-only")) {
++            tap_only = true;
++        } else if (!strcmp(argv[i], "--enter") || !strcmp(argv[i], "--close") ||
++                   !strcmp(argv[i], "--accent-text")) {
++            if (i >= argc - 1) {
++                usage(argv[0]);
++                exit(1);
++            }
++            char *opt = argv[i], *value = argv[++i];
++            if (!strcmp(opt, "--enter")) {
++                set_kbd_colors(keyboard.schemes[2].fg.bgra, value);
++            } else if (!strcmp(opt, "--close")) {
++                set_kbd_colors(keyboard.schemes[3].fg.bgra, value);
++            } else {
++                set_kbd_colors(keyboard.schemes[2].text.bgra, value);
++                set_kbd_colors(keyboard.schemes[3].text.bgra, value);
++            }
+         } else if ((!strcmp(argv[i], "-wayland-layer")) ||
+                    (!strcmp(argv[i], "--wayland-layer"))) {
+             if (i >= argc - 1) {
+@@ -1292,6 +1378,8 @@ main(int argc, char **argv)
+     sigaddset(&signal_mask, SIGUSR1);
+     sigaddset(&signal_mask, SIGUSR2);
+     sigaddset(&signal_mask, SIGRTMIN);
++    for (i = 1; i <= 3; i++)
++        sigaddset(&signal_mask, SIGRTMIN + i);
+     sigaddset(&signal_mask, SIGPIPE);
+     if (sigprocmask(SIG_BLOCK, &signal_mask, NULL) == -1) {
+         die("Failed to disable handled signals: %d\n", errno);
+@@ -1304,7 +1392,17 @@ main(int argc, char **argv)
+ 
+     while (run_display) {
+         wl_display_flush(display);
+-        poll(fds, 2, -1);
++        int timeout = -1;
++        if (hide_at) {
++            int64_t left = hide_at - monotime();
++            timeout = left > 0 ? (int)left : 0;
++        }
++        fds[WAYLAND_FD].revents = fds[SIGNAL_FD].revents = 0;
++        poll(fds, 2, timeout);
++        if (hide_at && monotime() >= hide_at) {
++            hide_at = 0;
++            hide();
++        }
+ 
+         if (fds[WAYLAND_FD].revents & POLLIN)
+             wl_display_dispatch(display);
+@@ -1324,8 +1422,19 @@ main(int argc, char **argv)
+                 hide();
+             else if (si.ssi_signo == SIGUSR2)
+                 show();
+-            else if (si.ssi_signo == SIGRTMIN)
+-                toggle_visibility();
++            else if (si.ssi_signo == SIGRTMIN) {
++                if (hidden) {
++                    dismissed = false;
++                    show();
++                } else {
++                    dismiss();
++                }
++            } else if (si.ssi_signo == (uint32_t)SIGRTMIN + 1)
++                user_tapped(false);
++            else if (si.ssi_signo == (uint32_t)SIGRTMIN + 2)
++                user_tapped(true);
++            else if (si.ssi_signo == (uint32_t)SIGRTMIN + 3)
++                window_changed();
+             else if (si.ssi_signo == SIGPIPE)
+                 pipewarn();
+         }

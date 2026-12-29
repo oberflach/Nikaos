@@ -2,6 +2,8 @@
 import sys, os, re, random
 import urllib.request, urllib.parse
 import concurrent.futures
+import page_info
+from retry import give_up
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -74,6 +76,7 @@ def main():
         except Exception as e:
             return (p, None, e)
 
+    hold = False  # a listing page failed: stay on this window and ask again
     remaining_pages = list(range(page_range_start, page_range_end + 1))
     with concurrent.futures.ThreadPoolExecutor(max_workers=PAGE_BATCH_SIZE) as executor:
         while remaining_pages:
@@ -82,6 +85,8 @@ def main():
             results = list(executor.map(fetch_page, batch))
             batch_had_links = False
             for p, page_links, err in sorted(results, key=lambda r: r[0]):
+                if err is not None and "404" not in str(err) and not give_up(offset_file, f"page{p}"):
+                    hold = True
                 if err is not None or not page_links:
                     continue
                 batch_had_links = True
@@ -92,6 +97,14 @@ def main():
 
     deduped = list(dict.fromkeys(all_links))
     print(f"[moewalls] {len(deduped)} liens uniques, exclude_ids={len(exclude_ids)}", file=sys.stderr)
+
+    # Local: skip links already examined, so none is ever left behind.
+    links_file = offset_file + "_links" if offset_file else None
+    if links_file and os.path.isfile(links_file):
+        with open(links_file) as f:
+            examined = set(f.read().split())
+        deduped = [l for l in deduped if l not in examined]
+    consumed = []
 
     random.shuffle(deduped)
     candidates = deduped[: max(limit * 3, 30)]
@@ -116,6 +129,9 @@ def main():
                 break
 
             link, html, err = future.result()
+            # A failed video comes back until its third failure.
+            if err is None or give_up(offset_file, link):
+                consumed.append(link)
             if err is not None:
                 detail_errors += 1
                 if detail_errors <= 3:
@@ -141,9 +157,11 @@ def main():
                 continue
 
             video_url = DOWNLOAD_BASE + data_url
+            clip_m = re.search(r'/wp-content/uploads/preview/[^"\'<> |]+?\.webm', html)
+            clip_url = "https://moewalls.com" + clip_m.group(0) if clip_m else ""
 
             try:
-                sys.stdout.write(f"{poster_url}|{video_url}|{video_url}|moewalls:{media_id}\n")
+                sys.stdout.write(f"{poster_url}|{video_url}|{video_url}|moewalls:{media_id}|{clip_url}|{page_info.info_fields(html, "moewalls")}\n")
                 sys.stdout.flush()
             except BrokenPipeError:
                 os._exit(0)
@@ -152,7 +170,10 @@ def main():
 
     print(f"[moewalls] fini: found={found} detail_errors={detail_errors} no_download_meta={no_download_meta} deja_exclus={excluded} candidats_total={len(candidates)}", file=sys.stderr)
 
-    window_exhausted = found < limit
+    if links_file and consumed:
+        with open(links_file, "a") as f:
+            f.write("\n".join(consumed) + "\n")
+    window_exhausted = not hold and len(consumed) >= len(deduped)
     final_offset = advanced_offset if window_exhausted else page_offset
     print(f"[moewalls] fenetre epuisee={window_exhausted}, offset final={final_offset}", file=sys.stderr)
     if offset_file:

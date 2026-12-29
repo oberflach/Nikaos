@@ -6,6 +6,8 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+import signal
 import urllib.parse
 import urllib.request
 
@@ -153,6 +155,8 @@ def main():
     parser.add_argument("--dest", required=True)
     parser.add_argument("--video", action="store_true")
     args = parser.parse_args()
+    # Local: when the picker drops this download, stop curl too (not left running).
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
 
     url = args.url.strip()
     referer = args.referer.strip()
@@ -179,13 +183,14 @@ def main():
         if r not in referers:
             referers.append(r)
     if args.video:
-        # One try only: a video is large and a retry with another referer
-        # would just download it again.
-        referers = referers[:1]
+        # Local: some sites refuse a download now and then; ask up to 3 times.
+        referers = referers[:1] * 3
 
     detected = None
     try:
-        for ref in referers:
+        for attempt, ref in enumerate(referers):
+            if args.video and attempt:
+                time.sleep(2)
             try:
                 os.unlink(part_path)
             except OSError:

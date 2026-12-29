@@ -160,12 +160,22 @@ ShellRoot {
 
                 Component.onCompleted: {
                     restorePoller.running = true;
+                    Quickshell.execDetached(["bash", Caching.serpantinumDir + "/scripts/wallpaper/search_cleanup.sh", "boot"]);
                     Wallpaper.registerEngine(barWindow.screen ? barWindow.screen.name : "", barWindow);
                 }
 
                 Component.onDestruction: Wallpaper.unregisterEngine(barWindow.screen ? barWindow.screen.name : "", barWindow)
 
+                // Local: delete previewed wallpapers once they are off the screen
+                // (after the transition, which still reads the old one).
+                Timer {
+                    id: previewCleanup
+                    interval: 4000
+                    onTriggered: Quickshell.execDetached(["bash", Caching.serpantinumDir + "/scripts/wallpaper/search_cleanup.sh", "previews"])
+                }
+
                 onCurrentWallpaperPathChanged: {
+                    previewCleanup.restart();
                     if (barWindow.screen && barWindow.screen.name) {
                         let map = Object.assign({}, Wallpaper.screenWallpaperPaths);
                         map[barWindow.screen.name] = currentWallpaperPath;

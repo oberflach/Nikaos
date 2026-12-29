@@ -92,7 +92,7 @@ Rectangle {
 
 
     width: card.customWidth > 0 ? card.customWidth : s(300)
-    implicitHeight: card.customHeight > 0 ? card.customHeight : ((card.chromeVisible ? header.height : 0) + bodyLoader.implicitHeight + (card.isFloatingSticker ? 0 : s(20)))
+    implicitHeight: card.customHeight > 0 ? card.customHeight : ((card.chromeVisible ? header.height : 0) + bodyLoader.implicitHeight * card.bodyScale + (card.isFloatingSticker ? 0 : s(20)))
     height: implicitHeight
     radius: card.isFloatingSticker ? 0 : ThemeBackend.clampedBorderRadius
     color: card.isFloatingSticker ? "transparent" : Qt.alpha(ThemeBackend.base, 0.97)
@@ -287,8 +287,24 @@ Rectangle {
     // make room for a header/button row that only exists while editing.
     readonly property bool bodyFillsCard: card.cardId === "floatingImage"
 
-    Loader {
-        id: bodyLoader
+    // Local: the content grows and shrinks with the card. It is laid out in a
+    // box of size / bodyScale, then scaled, so layouts still reflow inside it.
+    // Each size below is the one at which a card's content looks as designed.
+    readonly property var designSize: ({
+        "recorder": [360, 120], "volume": [260, 320], "resources": [300, 190],
+        "crosshair": [240, 190], "notes": [260, 200], "apps": [240, 260],
+        "transparency": [240, 360], "gaming": [320, 460]
+    })[card.cardId] || [0, 0]
+    readonly property real bodyScale: {
+        if (card.designSize[0] <= 0 || bodyBox.width <= 0) return 1;
+        let k = bodyBox.width / s(card.designSize[0]);
+        // Without a chosen height the card follows its content: width alone decides.
+        if (card.customHeight > 0) k = Math.min(k, bodyBox.height / s(card.designSize[1]));
+        return Math.max(0.8, Math.min(1.5, k));
+    }
+
+    Item {
+        id: bodyBox
         // When the header is collapsed (overlay closed) it shouldn't
         // reserve any space -- the body starts right at the card's top.
         anchors.top: card.bodyFillsCard ? parent.top : (card.chromeVisible ? header.bottom : parent.top)
@@ -298,17 +314,25 @@ Rectangle {
         anchors.margins: (card.isFloatingSticker || card.bodyFillsCard) ? 0 : card.s(10)
         anchors.topMargin: (card.isFloatingSticker || card.bodyFillsCard || !card.chromeVisible) ? 0 : card.s(6)
         anchors.bottomMargin: (card.isFloatingSticker || card.bodyFillsCard) ? 0 : card.s(10)
-        sourceComponent: {
-            if (card.cardId === "recorder") return recorderBody;
-            if (card.cardId === "volume") return volumeBody;
-            if (card.cardId === "resources") return resourcesBody;
-            if (card.cardId === "crosshair") return crosshairBody;
-            if (card.cardId === "notes") return notesBody;
-            if (card.cardId === "apps") return appManagerBody;
-            if (card.cardId === "transparency") return transparencyBody;
-            if (card.cardId === "floatingImage") return floatingImageBody;
-            if (card.cardId === "gaming") return gamingBody;
-            return null;
+
+        Loader {
+            id: bodyLoader
+            width: bodyBox.width / card.bodyScale
+            height: bodyBox.height / card.bodyScale
+            scale: card.bodyScale
+            transformOrigin: Item.TopLeft
+            sourceComponent: {
+                if (card.cardId === "recorder") return recorderBody;
+                if (card.cardId === "volume") return volumeBody;
+                if (card.cardId === "resources") return resourcesBody;
+                if (card.cardId === "crosshair") return crosshairBody;
+                if (card.cardId === "notes") return notesBody;
+                if (card.cardId === "apps") return appManagerBody;
+                if (card.cardId === "transparency") return transparencyBody;
+                if (card.cardId === "floatingImage") return floatingImageBody;
+                if (card.cardId === "gaming") return gamingBody;
+                return null;
+            }
         }
     }
 
@@ -1317,6 +1341,19 @@ Rectangle {
             // the blur pass.
             property bool blurOn: Config.getSetting("windowBlur", true) !== false
 
+            // Local: the bar and the dock have their own switch.
+            property bool barBlurOn: Config.getSetting("barBlur", true) !== false
+
+            function setBarBlur(on) {
+                trCol.barBlurOn = on;
+                Config.setSetting("barBlur", on);
+                blurApplier.command = ["bash", "-c", "\"$1\" \"$2\" \"$3\" \"$4\" && hyprctl reload config-only", "_",
+                    Caching.serpantinumDir + "/scripts/window-transparency-rules.sh",
+                    JSON.stringify(trCol.savedByClass), trCol.blurOn ? "on" : "off", on ? "on" : "off"];
+                blurApplier.running = false;
+                blurApplier.running = true;
+            }
+
             function setBlur(on) {
                 trCol.blurOn = on;
                 Config.setSetting("windowBlur", on);
@@ -1571,11 +1608,40 @@ Rectangle {
                 refresh();
             }
 
-            Toggle {
+            RowLayout {
                 Layout.fillWidth: true
-                checked: trCol.blurOn
-                buttonText: I18n.t("overlay.transparency.blur", "Blur")
-                onToggled: (val) => trCol.setBlur(val)
+                spacing: card.s(8)
+                Text {
+                    Layout.fillWidth: true
+                    text: I18n.t("overlay.transparency.blur", "Blur")
+                    color: ThemeBackend.text
+                    font.family: ThemeBackend.fontFamily
+                    font.pixelSize: card.s(12)
+                    font.bold: true
+                    wrapMode: Text.WordWrap
+                }
+                Toggle {
+                    checked: trCol.blurOn
+                    onToggled: (val) => trCol.setBlur(val)
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: card.s(8)
+                Text {
+                    Layout.fillWidth: true
+                    text: I18n.t("overlay.transparency.bar_blur", "Bar and dock blur")
+                    color: ThemeBackend.text
+                    font.family: ThemeBackend.fontFamily
+                    font.pixelSize: card.s(12)
+                    font.bold: true
+                    wrapMode: Text.WordWrap
+                }
+                Toggle {
+                    checked: trCol.barBlurOn
+                    onToggled: (val) => trCol.setBarBlur(val)
+                }
             }
 
             Text {

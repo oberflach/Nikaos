@@ -565,8 +565,12 @@
           }
         },
         "wallpaper_blur": {
-          "title": "Background blur",
-          "desc": "How strongly the lock screen background is blurred"
+          "title": "Lock screen blur",
+          "desc": "Blur behind the clock (0% = sharp)"
+        },
+        "prompt_blur": {
+          "title": "Password screen blur",
+          "desc": "Blur behind the password field (0% = sharp)"
         }
       },
       "position": {
@@ -3327,7 +3331,8 @@
       "background": "in background"
     },
     "transparency": {
-      "blur": "Blur"
+      "blur": "Blur",
+      "bar_blur": "Bar and dock blur"
     },
     "gaming": {
       "manual": "Turn on now",

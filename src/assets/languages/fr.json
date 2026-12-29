@@ -566,8 +566,12 @@
           }
         },
         "wallpaper_blur": {
-          "title": "Flou de l'arrière-plan",
-          "desc": "Intensité du flou appliqué à l'arrière-plan de l'écran de verrouillage"
+          "title": "Flou du verrouillage",
+          "desc": "Flou derrière l'horloge (0 % = net)"
+        },
+        "prompt_blur": {
+          "title": "Flou du mot de passe",
+          "desc": "Flou derrière la saisie du mot de passe (0 % = net)"
         }
       },
       "position": {
@@ -3378,7 +3382,9 @@
     "transparency": {
       "reset": "Tout remettre à 100 %",
       "hint": "Le compositeur applique la transparence à la fenêtre entière : le texte s'atténue avec le fond.",
-      "blur": "Flou"
+      "blur": "Flou des fenêtres",
+      "bar_blur": "Flou de la barre et du dock",
+      "bar_blur": "Flou de la barre et du dock"
     },
     "gaming": {
       "manual": "Activer maintenant",

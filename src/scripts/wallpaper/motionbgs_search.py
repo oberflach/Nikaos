@@ -2,6 +2,8 @@
 import sys, os, re, random
 import urllib.request, urllib.parse
 import concurrent.futures
+import page_info
+from retry import give_up
 
 MAX_WORKERS = 10
 
@@ -85,6 +87,7 @@ def main():
         except Exception as e:
             return (p, None, e)
 
+    hold = False  # a listing page failed: stay on this window and ask again
     remaining_pages = list(range(page_range_start, page_range_end + 1))
     with concurrent.futures.ThreadPoolExecutor(max_workers=PAGE_BATCH_SIZE) as executor:
         while remaining_pages:
@@ -93,6 +96,8 @@ def main():
             results = list(executor.map(fetch_page, batch))
             batch_had_links = False
             for p, page_links, err in sorted(results, key=lambda r: r[0]):
+                if err is not None and "404" not in str(err) and not give_up(offset_file, f"page{p}"):
+                    hold = True
                 if err is not None or not page_links:
                     continue
                 batch_had_links = True
@@ -107,6 +112,14 @@ def main():
             deduped.append(l)
 
     print(f"[motionbgs] {len(deduped)} liens uniques, exclude_ids={len(exclude_ids)}", file=sys.stderr)
+
+    # Local: skip links already examined, so none is ever left behind.
+    links_file = offset_file + "_links" if offset_file else None
+    if links_file and os.path.isfile(links_file):
+        with open(links_file) as f:
+            examined = set(f.read().split())
+        deduped = [l for l in deduped if l not in examined]
+    consumed = []
 
     random.shuffle(deduped)
     candidates = deduped[: max(limit * 3, 30)]
@@ -132,6 +145,9 @@ def main():
                 break
 
             link, html, err = future.result()
+            # A failed video comes back until its third failure.
+            if err is None or give_up(offset_file, link):
+                consumed.append(link)
             if err is not None:
                 detail_errors += 1
                 if detail_errors <= 3:
@@ -154,12 +170,15 @@ def main():
                 continue
             exclude_ids.add(media_id)
 
-            video_url_4k = f"https://motionbgs.com/dl/4k/{media_id}"
+            # Not every video has a 4K file (the link then answers 500): the page
+            # only offers the ones that exist.
+            has_4k = re.search(rf'/dl/4k/{media_id}\b', html)
+            video_url_4k = f"https://motionbgs.com/dl/{'4k' if has_4k else 'hd'}/{media_id}"
             video_url_fallback = video_m.group(1)
             poster_url = image_m.group(1) if image_m else video_m.group(1)
 
             try:
-                sys.stdout.write(f"{poster_url}|{video_url_4k}|{video_url_fallback}|motionbgs:{media_id}\n")
+                sys.stdout.write(f"{poster_url}|{video_url_4k}|{video_url_fallback}|motionbgs:{media_id}|{video_url_fallback}|{page_info.info_fields(html, "motionbgs")}\n")
                 sys.stdout.flush()
             except BrokenPipeError:
                 os._exit(0)
@@ -168,7 +187,10 @@ def main():
 
     print(f"[motionbgs] fini: found={found} detail_errors={detail_errors} no_video_meta={no_video_meta} deja_exclus={excluded} candidats_total={len(candidates)}", file=sys.stderr)
 
-    window_exhausted = found < limit
+    if links_file and consumed:
+        with open(links_file, "a") as f:
+            f.write("\n".join(consumed) + "\n")
+    window_exhausted = not hold and len(consumed) >= len(deduped)
     final_offset = advanced_offset if window_exhausted else page_offset
     print(f"[motionbgs] fenetre epuisee={window_exhausted}, offset final={final_offset}", file=sys.stderr)
     if offset_file:

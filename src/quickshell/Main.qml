@@ -186,7 +186,13 @@ ShellOverlayWindow {
             let it = cache[keys[i]];
             if (it) {
                 it.visible = false;
-                it.destroy();
+                // Local: a paused wallpaper search stays alive for a while.
+                if (it.keepAlive === true) {
+                    masterWindow.widgetCache[keys[i]] = it;
+                    evictCacheTimer.restart();
+                } else {
+                    it.destroy();
+                }
             }
         }
         Qt.callLater(gc);

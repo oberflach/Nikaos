@@ -94,8 +94,8 @@ DisplayLockscreenState {
                 rootObj: displayLockscreenRoot.rootObj
                 settingId: "lockscreen_wallpaper_blur"
                 icon: "󰂵"
-                title: I18n.t("guide.display.lockscreen.wallpaper_blur.title", "Background blur")
-                description: I18n.t("guide.display.lockscreen.wallpaper_blur.desc", "How strongly the lock screen background is blurred")
+                title: I18n.t("guide.display.lockscreen.wallpaper_blur.title", "Lock screen blur")
+                description: I18n.t("guide.display.lockscreen.wallpaper_blur.desc", "Blur behind the clock (0% = sharp)")
                 searchKeywords: "lockscreen lock screen wallpaper background blur strength amount visible"
 
                 Draggable {
@@ -118,7 +118,46 @@ DisplayLockscreenState {
                     onMoved: function(val) {
                         let rounded = Math.round(val);
                         if (displayLockscreenRoot.currentWallpaperBlur !== rounded) {
+                            if (!displayLockscreenRoot.promptBlurSet)
+                                displayLockscreenRoot.updateLockscreenSettingDebounced("promptBlur", displayLockscreenRoot.currentWallpaperBlur);
                             displayLockscreenRoot.updateLockscreenSettingDebounced("wallpaperBlur", rounded);
+                        }
+                    }
+                    onDragFinished: {
+                        displayLockscreenRoot.flushLockscreenSettings();
+                    }
+                }
+            }
+
+            SettingsRow {
+                rootObj: displayLockscreenRoot.rootObj
+                settingId: "lockscreen_prompt_blur"
+                icon: "󰂵"
+                title: I18n.t("guide.display.lockscreen.prompt_blur.title", "Password screen blur")
+                description: I18n.t("guide.display.lockscreen.prompt_blur.desc", "Blur behind the password field (0% = sharp)")
+                searchKeywords: "lockscreen lock screen wallpaper background blur strength amount visible"
+
+                Draggable {
+                    id: promptBlurSlider
+                    Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                    Layout.rightMargin: rootObj.s(8)
+                    implicitWidth: rootObj.s(220)
+                    implicitHeight: rootObj.s(18)
+                    from: 0
+                    to: 100
+                    stepSize: 1
+                    defaultValue: 50
+                    showValueBubble: true
+                    valueFormatter: function(v) { return Math.round(v) + "%" }
+                    value: displayLockscreenRoot.currentPromptBlur
+                    backgroundColor: ThemeBackend.surface0
+                    accentColor: ThemeBackend.mauve
+                    handleColor: ThemeBackend.text
+                    handleBorderColor: ThemeBackend.mantle
+                    onMoved: function(val) {
+                        let rounded = Math.round(val);
+                        if (displayLockscreenRoot.currentPromptBlur !== rounded) {
+                            displayLockscreenRoot.updateLockscreenSettingDebounced("promptBlur", rounded);
                         }
                     }
                     onDragFinished: {

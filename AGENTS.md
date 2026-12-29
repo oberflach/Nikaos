@@ -124,6 +124,16 @@ src/assets/             languages/*.json (translations), shaders, fonts, matugen
 | Light video wallpapers | `scripts/wallpaper/transcode.py`, `guide/wallpaper/VideoWallpaperSection.qml` |
 | Hardware options and one-click setups | `guide/general/GeneralHardwareSection.qml`, `scripts/integrations.sh`, `scripts/conservation_mode.sh` |
 
+## Notes to read for some tasks
+
+Read the matching note **only** when the task is about it (index:
+`docs/ia/README.md`):
+
+- wallpapers (picker, search, animated wallpapers): `docs/ia/fonds-ecran.md`
+- lock screen, blur, Super+G overlay: `docs/ia/verrouillage-et-flou.md`
+- on-screen keyboard, tablet mode, touch gestures: `docs/ia/tactile.md`
+- **merging a new Serpantinum version**: `docs/ia/README.md` and all three.
+
 ## Testing a change
 
 - Reload the shell: `nikaos reload` (or Super+R). Singletons, shaders and the

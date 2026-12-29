@@ -2,9 +2,12 @@
 import traceback
 import argparse
 import concurrent.futures
+import glob
 import http.client
 import json
 import os
+import queue
+import random
 import re
 import shutil
 import signal
@@ -30,7 +33,7 @@ WAKE_EVENT = threading.Event()
 STATE_LOCK = threading.Lock()
 THREAD_LOCAL = threading.local()
 SSL_CONTEXT = ssl.create_default_context()
-IDLE_TIMEOUT = 600
+IDLE_TIMEOUT = 6 * 3600
 
 
 def handle_signal(_signum, _frame):
@@ -156,10 +159,14 @@ def full_image_reachable(url, referer=None):
     return False
 
 
+EMIT_LOCK = threading.Lock()  # site states are reported from several threads
+
+
 def emit_event(payload):
     try:
-        sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
+        with EMIT_LOCK:
+            sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
     except BrokenPipeError:
         STOP_EVENT.set()
 
@@ -285,75 +292,114 @@ def iter_wallhaven_results(query, run_dir, status_out, max_results=0):
         status_out["state"] = "done" if emitted > 0 else "empty"
 
 
-def iter_animated_results(query, cache_dir, session, status_out):
-    # Local (Nikaos): animated wallpapers from motionbgs and moewalls. Each
-    # script prints "poster|video|fallback|source:id" lines; both run at once.
-    import queue
-    out = queue.Queue()
-    procs = []
-    scripts = ("motionbgs_search.py", "moewalls_search.py")
-    for name in scripts:
-        offset_file = os.path.join(cache_dir, "search_offsets", f"{session}_{name.split('_')[0]}")
-        os.makedirs(os.path.dirname(offset_file), exist_ok=True)
-        try:
-            proc = subprocess.Popen(
-                [sys.executable, "-u", os.path.join(SCRIPT_DIR, name), query, "40", "", offset_file],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-            )
-        except OSError:
-            continue
-        procs.append(proc)
+ANIMATED_SOURCES = (
+    ("motionbgs", "motionbgs_search.py", ()),
+    ("moewalls", "moewalls_search.py", ()),
+    ("desktophut", "livesites_search.py", ("desktophut",)),
+    ("wallpaperwaifu", "livesites_search.py", ("wallpaperwaifu",)),
+    ("livewallpapers4free", "livesites_search.py", ("livewallpapers4free",)),
+)
+PER_SOURCE = 8  # results asked from each site at a time
 
-        def pump(p=proc):
-            try:
-                for line in p.stdout:
-                    out.put(line)
-            except (OSError, ValueError):
-                pass
-            out.put(None)
 
-        threading.Thread(target=pump, daemon=True).start()
+def fetch_site(query, cache_dir, session, seen, source):
+    """The next unseen results of one site."""
+    offset_dir = os.path.join(cache_dir, "search_offsets")
+    os.makedirs(offset_dir, exist_ok=True)
 
-    emitted = 0
-    finished = 0
+    key, script, extra = source
+    cmd = [sys.executable, "-u", os.path.join(SCRIPT_DIR, script), query, str(PER_SOURCE),
+           ",".join(sorted(seen[key])), os.path.join(offset_dir, f"{session}_{key}"), *extra]
+
+    def report(state):
+        emit_event({"type": "site", "sessionId": session, "source": key, "state": state})
+
+    report("loading")
     try:
-        while finished < len(procs) and not STOP_EVENT.is_set():
-            try:
-                line = out.get(timeout=0.25)
-            except queue.Empty:
-                continue
-            if line is None:
-                finished += 1
-                continue
-            parts = line.strip().split("|")
-            if len(parts) < 2 or not parts[0] or not parts[1]:
-                continue
-            source = parts[3].split(":", 1)[0] if len(parts) > 3 else ""
-            emitted += 1
-            yield {
-                "thumb": parts[0],
-                "image": parts[1],
-                "referer": "",
-                "width": 0,
-                "height": 0,
-                "title": "",
-                "source": source,
-                "isVideo": True,
-            }
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    except OSError:
+        report("error")
+        return []
+    deadline = time.monotonic() + 180  # only a truly stuck site is dropped
+    while True:
+        try:
+            out_text, err_text = proc.communicate(timeout=0.25)
+            break
+        except subprocess.TimeoutExpired:
+            if STOP_EVENT.is_set() or time.monotonic() > deadline:
+                proc.kill()
+                out_text, err_text = proc.communicate()
+                err_text += "\nERREUR timeout"
+                break
+    items = []
+    for line in out_text.splitlines():
+        parts = line.strip().split("|")
+        if len(parts) < 4 or not parts[0] or not parts[1]:
+            continue
+        source_name, _, media_id = parts[3].partition(":")
+        if source_name != key or media_id in seen[key]:
+            continue
+        seen[key].add(media_id)
+        items.append({
+            "thumb": parts[0],
+            "image": parts[1],
+            # This site refuses downloads that don't come from its own pages.
+            "referer": "https://wallpaperwaifu.com/" if key == "wallpaperwaifu" else "",
+            "width": 0,
+            "height": 0,
+            "title": parts[5] if len(parts) > 5 else "",
+            "tags": [t for t in parts[6].split(";") if t] if len(parts) > 6 else [],
+            "source": key,
+            "isVideo": True,
+            "pageSize": parts[7] if len(parts) > 7 else "",
+            "preview": parts[4] if len(parts) > 4 else "",
+        })
+    # A 404 only means there is no further page.
+    failed = any(("ERREUR" in l or "] page " in l) and "404" not in l for l in err_text.splitlines())
+    report("ok" if items else ("error" if failed else "empty"))
+    return items
+
+
+def iter_animated_results(query, cache_dir, session, status_out):
+    # Local (Nikaos): animated wallpapers. Every site runs at its own pace and
+    # stays at most one batch ahead. Yields None while nothing is ready yet.
+    seen = {key: set() for key, _, _ in ANIMATED_SOURCES}
+    for old in glob.glob(os.path.join(cache_dir, "search_offsets", f"{session}_*")):
+        os.unlink(old)
+    sources = {source[0]: source for source in ANIMATED_SOURCES}
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(sources))
+    running = {}
+    ready = []
+    waiting = {key: 0 for key in sources}  # results of a site not shown yet
+    empty = {key: 0 for key in sources}
+    emitted = 0
+    try:
+        while not STOP_EVENT.is_set():
+            for key, source in sources.items():
+                # A few empty batches in a row and the site has nothing left.
+                if key not in running and waiting[key] == 0 and empty[key] < 5:
+                    running[key] = pool.submit(fetch_site, query, cache_dir, session, seen, source)
+            for key, job in list(running.items()):
+                if job.done():
+                    del running[key]
+                    items = job.result()
+                    empty[key] = 0 if items else empty[key] + 1
+                    waiting[key] += len(items)
+                    ready.extend(items)
+            if ready:
+                item = ready.pop(random.randrange(len(ready)))
+                waiting[item["source"]] -= 1
+                emitted += 1
+                yield item
+            elif running:
+                concurrent.futures.wait(running.values(), timeout=0.25,
+                                        return_when=concurrent.futures.FIRST_COMPLETED)
+                yield None
+            elif all(count >= 5 for count in empty.values()):
+                break
     finally:
-        for proc in procs:
-            try:
-                proc.terminate()
-                proc.wait(timeout=2)
-            except (subprocess.TimeoutExpired, OSError):
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
-    if "state" not in status_out:
-        status_out["state"] = "done" if emitted > 0 else "empty"
+        pool.shutdown(wait=False, cancel_futures=True)
+    status_out.setdefault("state", "done" if emitted > 0 else "empty")
 
 
 def iter_web_results(query, screen_w, screen_h, max_pages, control_file, status_out):
@@ -394,6 +440,22 @@ def write_meta_atomic(meta_path, session_id, items):
             pass
 
 
+def keep_thumbs_on_disk(search_dir, disk_cache_dir):
+    # Local: the thumbnail folder sits in RAM; point it to the disk instead.
+    if os.path.basename(search_dir) != "search_thumbs" or os.path.islink(search_dir):
+        return
+    target = os.path.join(disk_cache_dir, "search_thumbs_disk")
+    if os.path.realpath(search_dir) == os.path.realpath(target):
+        return
+    try:
+        os.makedirs(target, exist_ok=True)
+        if os.path.isdir(search_dir):
+            shutil.rmtree(search_dir)  # only old thumbnails, cleared anyway
+        os.symlink(target, search_dir)
+    except OSError as exc:
+        print(f"search_worker: thumbnails stay in memory: {exc}", file=sys.stderr)
+
+
 def clear_previous_cache(search_dir, cache_dir):
     if os.path.isdir(search_dir):
         for entry in os.scandir(search_dir):
@@ -402,6 +464,14 @@ def clear_previous_cache(search_dir, cache_dir):
                     os.unlink(entry.path)
                 except OSError:
                     pass
+    # Local: page positions and preview clips of the previous search.
+    for name in ("search_offsets", "search_clips"):
+        for path in glob.glob(os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                                           "serpantinum", "wallpaper", name, "*")):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
     for name in ("search_map.txt", "search_meta.json"):
         p = os.path.join(cache_dir, name)
         try:
@@ -410,19 +480,60 @@ def clear_previous_cache(search_dir, cache_dir):
             pass
 
 
+# Local: the quality picked in the search bar, as (width, height) a video needs.
+MIN_SIZES = {1080: (1920, 1080), 1440: (2560, 1440), 2160: (3840, 2160)}
+MIN_SIZE = MIN_SIZES[2160]
+
+
+def video_size(url, referer=""):
+    """Width and height read from the video itself, (0, 0) if it can't be told."""
+    parts = urllib.parse.urlsplit(url)
+    referer = referer or f"{parts.scheme}://{parts.netloc}/"
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-user_agent", "Mozilla/5.0", "-referer", referer,
+             "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", url],
+            capture_output=True, text=True, timeout=40).stdout
+        width, height = out.split()[0].split(",")[:2]
+        return int(width), int(height)
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return 0, 0
+
+
 def download_thumb_task(candidate):
-    if STOP_EVENT.is_set():
-        return None
-    raw = fetch_bytes(candidate["thumb"], referer=candidate.get("referer"))
-    ext = detect_image_ext(raw)
-    if not ext:
-        return None
-    if not full_image_reachable(candidate["image"], referer=candidate.get("referer")):
-        return None
-    return candidate, raw, ext
+    # Local: a video counts as shown once listed, so don't lose it on one bad try.
+    tries = 3 if candidate.get("isVideo") else 1
+    for attempt in range(tries):
+        if attempt:
+            time.sleep(1)
+        if STOP_EVENT.is_set():
+            return None
+        raw = fetch_bytes(candidate["thumb"], referer=candidate.get("referer"))
+        ext = detect_image_ext(raw)
+        if not ext:
+            continue
+        # wallpaperwaifu ignores partial requests: checking would fetch the whole video.
+        if candidate.get("source") != "wallpaperwaifu" and not full_image_reachable(candidate["image"], referer=candidate.get("referer")):
+            continue
+        if candidate.get("isVideo"):
+            # Local: a video smaller than the screen looks bad once it is the wallpaper.
+            # The page's own figure when it is reliable, else read the video.
+            stated = re.fullmatch(r"(\d+)x(\d+)", candidate.get("pageSize", ""))
+            if stated:
+                width, height = int(stated[1]), int(stated[2])
+            else:
+                width, height = video_size(candidate["image"], candidate.get("referer", ""))
+            # A few pixels short still counts (3840x2158 is 4K).
+            if width and (width < MIN_SIZE[0] * 0.98 or height < MIN_SIZE[1] * 0.98):
+                return None
+            candidate["width"], candidate["height"] = width, height
+        return candidate, raw, ext
+    return None
 
 
 def run_search(args):
+    global MIN_SIZE
+    MIN_SIZE = MIN_SIZES[args.quality]
     os.makedirs(args.search_dir, exist_ok=True)
     os.makedirs(args.cache_dir, exist_ok=True)
     os.makedirs(args.run_dir, exist_ok=True)
@@ -433,6 +544,8 @@ def run_search(args):
     meta_file = os.path.join(meta_dir, "search_meta.json")
     session_file = os.path.join(meta_dir, "current_search_session")
 
+    keep_thumbs_on_disk(args.search_dir, args.cache_dir)
+    os.makedirs(args.search_dir, exist_ok=True)
     clear_previous_cache(args.search_dir, meta_dir)
 
     with open(session_file, "w", encoding="utf-8") as f:
@@ -523,8 +636,10 @@ def run_search(args):
                 "width": int(cand.get("width") or 0),
                 "height": int(cand.get("height") or 0),
                 "title": cand.get("title") or "",
+                "tags": cand.get("tags") or [],
                 "source": cand.get("source") or "",
                 "isVideo": bool(cand.get("isVideo")),
+                "preview": cand.get("preview") or "",
             }
             saved_items.append(record)
             with STATE_LOCK:
@@ -587,6 +702,8 @@ def run_search(args):
                 except StopIteration:
                     source_exhausted = True
                     break
+                if cand is None:  # a site is still answering
+                    break
                 in_flight.add(pool.submit(download_thumb_task, cand))
 
             if in_flight:
@@ -647,6 +764,7 @@ def parse_args():
     parser.add_argument("--max-pages", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=20)
     parser.add_argument("--on-demand", action="store_true")
+    parser.add_argument("--quality", type=int, choices=sorted(MIN_SIZES), default=2160)
     return parser.parse_args()
 
 

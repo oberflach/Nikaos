@@ -65,7 +65,7 @@ var SURFACES = {
         preservePosition: false,
         exclusiveGroup: "popover",
         w: "fill",
-        h: 650,
+        h: 900,
         pos: {
             "top": { anchor: "center-left" },
             "bottom": { anchor: "center-left" },

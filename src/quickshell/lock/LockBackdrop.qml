@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Window
 import QtQuick.Effects
+import Quickshell.Io
 import "../"
 
 Item {
@@ -11,13 +12,38 @@ Item {
 
     anchors.fill: parent
 
+    // Local: with the screen switched off, stop both videos (lock and desktop).
+    property bool screenOff: false
+    onScreenOffChanged: Wallpaper.setPlayback("all", screenOff ? "pause" : "play")
+    Component.onDestruction: if (screenOff) Wallpaper.setPlayback("all", "play")
+    Process {
+        id: dpmsCheck
+        command: ["hyprctl", "monitors", "-j"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    let screen = JSON.parse(this.text).find(m => m.name === backdrop.screenRoot.safeScreenName);
+                    if (screen) backdrop.screenOff = screen.dpmsStatus === false;
+                } catch (e) {}
+            }
+        }
+    }
+    Timer {
+        interval: 2000; repeat: true
+        running: backdrop.screenRoot.backgroundIsVideo
+        onTriggered: dpmsCheck.running = true
+    }
+
     readonly property real wallpaperReveal: screenRoot.isPlayingIntro ? 1.0 : screenRoot.panelReveal
     readonly property bool showFrozenDesktop: screenRoot.lockSettings.promptBackdropMode !== "wallpaper"
-    readonly property real blurStrength: {
-        let v = Number(screenRoot.lockSettings.wallpaperBlur);
-        return isNaN(v) ? 0.5 : Math.max(0, Math.min(100, v)) / 100;
+    // Local: one blur for the lock screen, one for the password screen.
+    function blurSetting(value, fallback) {
+        let v = Number(value);
+        return value === undefined || isNaN(v) || v < 0 ? fallback : Math.min(100, v) / 100;
     }
-    property real blurAmount: (screenRoot.inputActive ? 1.0 : 0.72) * blurStrength * 2
+    readonly property real lockBlur: blurSetting(screenRoot.lockSettings.wallpaperBlur, 0.5)
+    readonly property real promptBlur: blurSetting(screenRoot.lockSettings.promptBlur, lockBlur)
+    property real blurAmount: screenRoot.inputActive ? promptBlur * 2 : lockBlur * 1.44
     Behavior on blurAmount {
         enabled: !screenRoot.isPlayingIntro && !screenRoot.isUnlocking
         NumberAnimation { duration: 500; easing.type: Easing.OutCubic }
@@ -119,6 +145,13 @@ Item {
             when: videoLockLoader.item !== null
         }
 
+        Binding {
+            target: videoLockLoader.item
+            property: "paused"
+            value: backdrop.screenOff
+            when: videoLockLoader.item !== null
+        }
+
         Image {
             id: liveFreezeView
             anchors.fill: parent
@@ -150,7 +183,7 @@ Item {
         anchors.fill: parent
         z: 1
         autoPaddingEnabled: false
-        blurEnabled: backdrop.blurStrength > 0
+        blurEnabled: backdrop.blurAmount > 0
         blurMax: screenRoot.s(64)
         saturation: 0.25
         contrast: 0.06

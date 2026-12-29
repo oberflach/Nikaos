@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtMultimedia
 
 Item {
@@ -7,6 +8,14 @@ Item {
     property string wallpaperPath: ""
     property bool isReady: false
     property bool paused: false
+    // Local: the video sits in a hidden item (it is the source of the blur), so
+    // its frames do not redraw the window by themselves.
+    Connections {
+        target: lockVideoOutput.videoSink
+        function onVideoFrameChanged() {
+            if (videoRoot.Window.window) videoRoot.Window.window.update();
+        }
+    }
 
     onPausedChanged: {
         if (paused) lockVideoPlayer.pause();

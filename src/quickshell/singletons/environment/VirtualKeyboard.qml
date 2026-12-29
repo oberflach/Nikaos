@@ -39,8 +39,10 @@ Item {
     property string pressHex: hex(ThemeBackend.blue)
     property string pressSpHex: hex(ThemeBackend.mauve)
     property string textHex: hex(ThemeBackend.text)
+    property string enterHex: hex(ThemeBackend.blue)
+    property string closeHex: hex(ThemeBackend.red)
 
-    property string themeSignature: [bgHex, fgHex, fgSpHex, pressHex, pressSpHex, textHex].join(",")
+    property string themeSignature: [bgHex, fgHex, fgSpHex, pressHex, pressSpHex, textHex, enterHex, closeHex].join(",")
 
     Connections {
         target: TabletMode
@@ -63,8 +65,12 @@ Item {
     Process {
         id: vkbdProcess
         running: root.shouldRun
+        // Kills any keyboard left over from a previous shell instance first,
+        // and prefers the local build that fixes wvkbd's doubled surface.
         command: [
-            "wvkbd-mobintl", "--auto", "--hidden",
+            "bash", "-c",
+            'pkill -x wvkbd-mobintl; bin="$HOME/.local/share/nikaos-touch/wvkbd-mobintl"; if [ -x "$bin" ]; then exec "$bin" --tap-only --enter "$0" --close "$1" --accent-text "$2" "${@:3}"; fi; shift 2; exec wvkbd-mobintl "$@"',
+            root.enterHex, root.closeHex, root.bgHex, "--auto", "--hidden",
             "-L", "230", "-H", "300", "-R", "22",
             "--fn", "Adwaita Mono 13",
             "--bg", root.bgHex, "--fg", root.fgHex, "--fg-sp", root.fgSpHex,
@@ -78,6 +84,13 @@ Item {
                 restartTimer.start();
             }
         }
+    }
+
+    // Reports screen taps and window changes: the keyboard opens on a tap in a
+    // text field rather than on every focus, and leaves with the window.
+    Process {
+        running: TabletMode.isTabletMode
+        command: ["python3", "-u", Caching.qsDir + "/watchers/touch_keyboard.py"]
     }
 
     Timer {
