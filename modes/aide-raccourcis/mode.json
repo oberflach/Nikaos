@@ -1,0 +1,16 @@
+{
+ "name": "Aide-mémoire des raccourcis",
+ "description": "La fiche des raccourcis clavier.",
+ "made_for": "2.8.2",
+ "files": {
+  "quickshell/cheatsheet/Cheatsheet.qml": "modify"
+ },
+ "needs": {
+  "commands": [
+   "hyprctl"
+  ],
+  "compositors": [
+   "hyprland"
+  ]
+ }
+}

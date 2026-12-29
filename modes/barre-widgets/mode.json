@@ -1,0 +1,37 @@
+{
+ "name": "Barre et widgets",
+ "description": "Nuances de couleur par icône et par widget, charge du GPU, style « pills », vidéos dans les widgets image, choix du lecteur de musique.",
+ "made_for": "2.8.2",
+ "files": {
+  "quickshell/bar/BarFaceBase.qml": "modify",
+  "quickshell/bar/faces/bat/BatFace.qml": "modify",
+  "quickshell/bar/faces/sysmon/PillsSysMonFace.qml": "modify",
+  "quickshell/bar/faces/sysmon/SysMonFace.qml": "modify",
+  "quickshell/guide/bar/modules/BarSysmonCard.qml": "modify",
+  "quickshell/guide/theme/ThemeIconShadesSection.qml": "modify",
+  "quickshell/quickactions/actions/SystemUsage.qml": "modify",
+  "quickshell/reusables/canvas/RedactorImagePickerHost.qml": "modify",
+  "quickshell/reusables/display/SystemUsageCard.qml": "modify",
+  "quickshell/reusables/inputs/ImagePicker.qml": "modify",
+  "quickshell/singletons/audio/MprisController.qml": "modify",
+  "quickshell/singletons/theme/ThemeBackend.qml": "modify",
+  "quickshell/widgets/Widget.qml": "modify",
+  "quickshell/widgets/faces/battery/BatteryFace.qml": "modify",
+  "quickshell/widgets/faces/image/ImageFaceBase.qml": "modify",
+  "quickshell/widgets/faces/music/MusicFaceLyrics.qml": "modify",
+  "quickshell/widgets/faces/usage/GpuFace.qml": "add",
+  "quickshell/widgets/faces/usage/GpuFaceCircle.qml": "add",
+  "quickshell/widgets/faces/usage/UsageFaceBase.qml": "modify",
+  "quickshell/widgets/redactor/RedactorWorkspace.qml": "modify",
+  "quickshell/widgets/redactor/WidgetProxy.qml": "modify",
+  "quickshell/widgets/shaders/widget_shade.frag": "add",
+  "quickshell/widgets/shaders/widget_shade.frag.qsb": "add"
+ },
+ "needs": {
+  "commands": [
+   "playerctl",
+   "matugen"
+  ],
+  "compositors": []
+ }
+}

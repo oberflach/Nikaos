@@ -1,0 +1,20 @@
+{
+ "name": "Réglages écran et performances",
+ "description": "Espacement des fenêtres, options de performance, position des écrans.",
+ "made_for": "2.8.2",
+ "files": {
+  "quickshell/guide/display/DisplayMainState.qml": "modify",
+  "quickshell/guide/display/DisplayMonitorCard.qml": "modify",
+  "quickshell/guide/general/GeneralGapsSection.qml": "modify",
+  "quickshell/guide/general/GeneralPerformanceSection.qml": "modify",
+  "scripts/gaps_toggle.sh": "add"
+ },
+ "needs": {
+  "commands": [
+   "hyprctl"
+  ],
+  "compositors": [
+   "hyprland"
+  ]
+ }
+}

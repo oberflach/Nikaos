@@ -1,0 +1,31 @@
+{
+ "name": "Tablette, tactile et matériel",
+ "description": "Mode tablette, rotation de l'écran, clavier tactile et les options matérielles.",
+ "made_for": "2.8.2",
+ "files": {
+  "quickshell/guide/general/GeneralHardwareSection.qml": "modify",
+  "quickshell/network/NetworkControls.qml": "modify",
+  "quickshell/singletons/environment/ScreenOrientation.qml": "modify",
+  "quickshell/singletons/environment/TabletMode.qml": "modify",
+  "quickshell/singletons/environment/VirtualKeyboard.qml": "modify",
+  "quickshell/syspanel/SystemPanelQuickActions.qml": "modify",
+  "quickshell/syspanel/SystemPanelSliders.qml": "modify",
+  "quickshell/watchers/apply_orientation.sh": "add",
+  "quickshell/watchers/tabletmode.sh": "add",
+  "quickshell/watchers/touch_keyboard.py": "add",
+  "scripts/conservation_mode.sh": "add",
+  "scripts/integrations.sh": "add",
+  "scripts/integrations/vesktop-transparency.css": "add"
+ },
+ "needs": {
+  "commands": [
+   "hyprctl",
+   "nmcli",
+   "monitor-sensor",
+   "pkexec"
+  ],
+  "compositors": [
+   "hyprland"
+  ]
+ }
+}

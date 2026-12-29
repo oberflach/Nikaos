@@ -1,0 +1,27 @@
+{
+ "name": "Overlay SUPER+G",
+ "description": "Tout l'overlay : enregistreur, volume par application, ressources, viseur, notes, images flottantes, transparence et flous, mode jeu.",
+ "made_for": "2.8.2",
+ "files": {
+  "quickshell/overlay/CrosshairLayer.qml": "modify",
+  "quickshell/overlay/Overlay.qml": "modify",
+  "quickshell/overlay/OverlayCard.qml": "modify",
+  "quickshell/overlay/StickerPicker.qml": "modify",
+  "quickshell/singletons/environment/Vpn.qml": "modify",
+  "quickshell/singletons/system/GameMode.qml": "modify",
+  "quickshell/singletons/widgetcontrols/StickerPickerController.qml": "modify",
+  "scripts/window-transparency-rules.sh": "add",
+  "scripts/window-transparency.sh": "add"
+ },
+ "needs": {
+  "commands": [
+   "hyprctl",
+   "jq",
+   "nmcli",
+   "powerprofilesctl"
+  ],
+  "compositors": [
+   "hyprland"
+  ]
+ }
+}

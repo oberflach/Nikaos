@@ -1,0 +1,45 @@
+{
+ "name": "Fonds d'écran et verrouillage",
+ "description": "Sélecteur à trois styles, recherche de fonds animés, diaporama, vidéos allégées, couleurs qui suivent la transition, et sur l'écran de verrouillage : fonds animés fluides, pause écran éteint, flous réglables. Désactivé : ceux de Serpantinum.",
+ "made_for": "2.8.2",
+ "files": {
+  "quickshell/Main.qml": "modify",
+  "quickshell/WindowRegistry.js": "modify",
+  "quickshell/guide/display/DisplayLockscreenState.qml": "modify",
+  "quickshell/guide/display/DisplayLockscreenTab.qml": "modify",
+  "quickshell/guide/wallpaper/VideoWallpaperSection.qml": "add",
+  "quickshell/guide/wallpaper/WallpaperTab.qml": "modify",
+  "quickshell/guide/wallpaper/qmldir": "modify",
+  "quickshell/lock/LockBackdrop.qml": "modify",
+  "quickshell/lock/VideoLock.qml": "modify",
+  "quickshell/singletons/theme/Matugen.qml": "modify",
+  "quickshell/singletons/theme/ThemeBackend.qml": "modify",
+  "quickshell/singletons/theme/Wallpaper.qml": "modify",
+  "quickshell/wallpaper/WallpaperCardActions.qml": "add",
+  "quickshell/wallpaper/WallpaperEngine.qml": "modify",
+  "quickshell/wallpaper/WallpaperPicker.qml": "modify",
+  "quickshell/wallpaper/WallpaperStyleCard.qml": "modify",
+  "quickshell/wallpaper/qmldir": "modify",
+  "scripts/wallpaper/download_wallpaper.py": "modify",
+  "scripts/wallpaper/livesites_search.py": "add",
+  "scripts/wallpaper/moewalls_search.py": "add",
+  "scripts/wallpaper/motionbgs_search.py": "add",
+  "scripts/wallpaper/page_info.py": "add",
+  "scripts/wallpaper/retry.py": "add",
+  "scripts/wallpaper/search_cleanup.sh": "add",
+  "scripts/wallpaper/search_worker.py": "modify",
+  "scripts/wallpaper/transcode.py": "add"
+ },
+ "needs": {
+  "commands": [
+   "curl",
+   "ffmpeg",
+   "ffprobe",
+   "matugen",
+   "hyprctl"
+  ],
+  "compositors": [
+   "hyprland"
+  ]
+ }
+}

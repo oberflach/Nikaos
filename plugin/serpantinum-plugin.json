@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "oberflach.nikamode",
+  "name": "Nika Mode",
+  "version": "1.0.0",
+  "description": "A bar button that opens the Nika Mode application",
+  "authors": ["oberflach"],
+  "license": "AGPL-3.0",
+  "api": 1,
+  "main": "Main.qml",
+  "permissions": ["exec"],
+  "programs": ["python3"],
+  "contributes": {
+    "menuItems": [
+      { "id": "open", "name": "Nika Mode", "icon": "󰐱", "action": { "ipc": "open" } }
+    ]
+  }
+}

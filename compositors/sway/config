@@ -1,6 +1,0 @@
-include configDir/variables
-include configDir/input
-include configDir/output
-include configDir/layout
-include configDir/autostart
-include configDir/keybinds

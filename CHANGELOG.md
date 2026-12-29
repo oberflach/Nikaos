@@ -1,10 +1,28 @@
-# Notes de version de Nikaos
+# Nouveautés
 
-Chaque version a sa release sur GitHub, avec les notes ci-dessous :
-<https://github.com/oberflach/nikaos/releases>. Les numéros suivent la forme
-`MAJEURE.MINEURE.CORRECTIF` : le dernier chiffre augmente pour des
-corrections, celui du milieu pour des nouveautés, le premier pour un grand
-changement.
+## 3.0.0 — 2026-12-29
+
+**Refonte totale : Nikaos devient Nika Mode.**
+
+Nikaos n'est plus une interface complète à part. C'est maintenant une application pour Arch Linux
+qui ajoute des « modes » à activer ou désactiver par-dessus le Serpantinum officiel.
+
+### Nouveautés
+- Six modes fournis : aide-mémoire des raccourcis, barre et widgets, fonds d'écran et
+  verrouillage, réglages écran et performance, overlay SUPER+G, tablette et tactile.
+- Conversations avec ton IA (Claude Code ou Codex, ton propre compte) pour créer, modifier ou
+  réparer un mode, au clavier ou à la voix.
+- Partage d'un mode par fichier, à glisser dans la fenêtre.
+
+### À faire si tu avais Nikaos 2.x
+- La mise à jour ne remplace rien sans te le demander.
+- Installe d'abord le Serpantinum officiel, puis Nika Mode (voir le README).
+- L'ancienne version reste disponible dans la branche `nikaos-2`.
+- L'application Android (Nikaos Linux) reste sur la version 2.8.2.
+
+---
+
+# Anciennes versions (Nikaos)
 
 ## 2.8.2 — 29 décembre 2026
 

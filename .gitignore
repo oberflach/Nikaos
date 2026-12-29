@@ -1,12 +1,2 @@
-.codebase-memory
-src/assets/languages/add.py
-changelog.py
-.claude/
-
 __pycache__/
-
-.omc/
-
-bin/serpantinum-audio
-
-.backup/
+.claude/
