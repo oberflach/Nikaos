@@ -6,6 +6,35 @@ Chaque version a sa release sur GitHub, avec les notes ci-dessous :
 corrections, celui du milieu pour des nouveautés, le premier pour un grand
 changement.
 
+## 2.8.2 — 29 décembre 2026
+
+### Nouveautés
+- **Beaucoup plus de fonds animés** : la recherche **ANIM** interroge cinq
+  sites, continue tant qu'ils ont des résultats et affiche en direct le nombre
+  trouvé par chacun.
+- **Qualité au choix** dans la recherche : 1080p, 1440p ou 4K (et au-dessus).
+- **Cartes vivantes** : la vidéo sélectionnée s'anime, et une bulle (flèche
+  du bas) donne son titre et des mots-clés cliquables.
+- **Nouvelles touches** : Entrée prévisualise, Entrée à nouveau télécharge ;
+  sur un fond à toi, Entrée l'applique puis l'ajoute au diaporama. Retour
+  arrière supprime après confirmation. Espace maintenu masque le sélecteur.
+- **Moins de place perdue** : seuls les fonds de ta bibliothèque sont gardés ;
+  les aperçus et la dernière recherche s'effacent tout seuls.
+- **Verrouillage** : deux curseurs de flou (fond et saisie du mot de passe).
+- **Super+G** : le flou des fenêtres et celui de la barre et du dock se règlent
+  séparément.
+- **Clavier tactile** : couleurs du thème, touche pour le fermer et ouverture
+  quand on touche un champ de texte. Il faut compiler la version modifiée,
+  voir `extras/touch/`, qui contient aussi des gestes tactiles facultatifs.
+
+### Corrections
+- L'écran de verrouillage avec un fond animé n'est plus saccadé, et la vidéo
+  s'arrête quand l'écran est éteint.
+- La bibliothèque est relue à chaque ouverture du sélecteur : une vidéo tout
+  juste ajoutée ne devrait plus manquer dans l'onglet Vidéos.
+- Les cartes de Super+G s'adaptent à leur taille.
+- Les menus et les paramètres gardent leur flou.
+
 ## 2.8.1 — 18 décembre 2026
 
 ### Corrections
